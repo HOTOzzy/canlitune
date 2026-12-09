@@ -27,6 +27,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.RandomAccessFile;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.Date;
@@ -41,6 +43,8 @@ public class MainActivity extends Activity {
     private volatile int outDeviceId = 0;
     private volatile int lastSampleRate = 48000;
     private File recWav;
+    private File saveWav;
+    private FileOutputStream saveOut;
     private MediaPlayer player;
 
     @Override
@@ -161,6 +165,13 @@ public class MainActivity extends Activity {
         if (name == null || name.contains("/") || name.contains("..")) return null;
         File f = new File(recDir(), name);
         return f.isFile() ? f : null;
+    }
+
+    private void closeSave() {
+        try { if (saveOut != null) saveOut.close(); } catch (Exception ignored) {}
+        if (saveWav != null) saveWav.delete();
+        saveOut = null;
+        saveWav = null;
     }
 
     private void stopPlayer() {
@@ -291,11 +302,86 @@ public class MainActivity extends Activity {
         public void beatCtl(int cmd, double v) { NativeAudio.nBeatCtl(cmd, v); }
 
         // ---- recordings ----
+        /** mode 0 = voice + beat (karaoke), 1 = tuned voice only, 2 = raw mic (to be auto-tuned later). */
         @JavascriptInterface
-        public boolean recStart() {
+        public boolean recStart(int mode) {
             String stamp = new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new Date());
-            recWav = new File(recDir(), "VoxPulse_" + stamp + ".wav");
-            return NativeAudio.nRecStart(recWav.getAbsolutePath());
+            String pre = mode == 1 ? "Vokal_" : mode == 2 ? "Ham_" : "VoxPulse_";
+            recWav = new File(recDir(), pre + stamp + ".wav");
+            return NativeAudio.nRecStart(recWav.getAbsolutePath(), mode);
+        }
+
+        // ---- reading a take back into the page (for offline auto-tune), in base64 pieces ----
+        @JavascriptInterface
+        public double recSize(String name) {
+            File f = recFile(name);
+            return f == null ? -1 : f.length();
+        }
+
+        @JavascriptInterface
+        public String recRead(String name, double offset, int len) {
+            File f = recFile(name);
+            if (f == null || len <= 0) return "";
+            try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
+                long off = (long) offset;
+                int n = (int) Math.max(0, Math.min((long) len, r.length() - off));
+                byte[] b = new byte[n];
+                r.seek(off);
+                r.readFully(b);
+                return Base64.encodeToString(b, Base64.NO_WRAP);
+            } catch (Exception e) {
+                Log.e("CanliTune", "recRead", e);
+                return "";
+            }
+        }
+
+        // ---- saving a take made in the page (16-bit stereo WAV), converted to .m4a like live takes ----
+        @JavascriptInterface
+        public boolean saveBegin(String name) {
+            closeSave();
+            String base = name == null ? "" : name.replaceAll("[^A-Za-z0-9._-]", "_");
+            if (base.isEmpty() || base.startsWith(".")) base = "Tuned_" + System.currentTimeMillis();
+            if (!base.endsWith(".wav")) base += ".wav";
+            try {
+                saveWav = new File(recDir(), base);
+                saveOut = new FileOutputStream(saveWav);
+                return true;
+            } catch (Exception e) {
+                Log.e("CanliTune", "saveBegin", e);
+                closeSave();
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean saveChunk(String base64) {
+            if (saveOut == null) return false;
+            try {
+                saveOut.write(Base64.decode(base64, Base64.DEFAULT));
+                return true;
+            } catch (Exception e) {
+                Log.e("CanliTune", "saveChunk", e);
+                return false;
+            }
+        }
+
+        /** Finishes the file and encodes it in the background; window.__canliRecDone(name) fires when ready. */
+        @JavascriptInterface
+        public void saveEnd(final int sampleRate) {
+            final File wav = saveWav;
+            try { if (saveOut != null) saveOut.close(); } catch (Exception ignored) {}
+            saveOut = null;
+            saveWav = null;
+            if (wav == null) return;
+            new Thread(() -> {
+                String name = wav.getName();
+                File m4a = new File(wav.getParentFile(), name.replace(".wav", ".m4a"));
+                if (M4aEncoder.encode(wav, m4a, sampleRate)) {
+                    wav.delete();
+                    name = m4a.getName();
+                }
+                js("window.__canliRecDone && window.__canliRecDone(" + JSONObject.quote(name) + ")");
+            }).start();
         }
 
         /** Stops, then converts to .m4a in the background; calls window.__canliRecDone(name) when ready. */
@@ -330,7 +416,7 @@ public class MainActivity extends Activity {
                 if (fs != null) {
                     Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
                     for (File f : fs) {
-                        if (recWav != null && f.equals(recWav)) continue;
+                        if ((recWav != null && f.equals(recWav)) || (saveWav != null && f.equals(saveWav))) continue;
                         JSONObject o = new JSONObject();
                         o.put("name", f.getName());
                         o.put("kb", f.length() / 1024);

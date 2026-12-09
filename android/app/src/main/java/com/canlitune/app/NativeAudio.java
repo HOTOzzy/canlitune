@@ -15,6 +15,6 @@ final class NativeAudio {
     static native void nBeatChunk(byte[] int16StereoLE);
     static native void nBeatCtl(int cmd, double value);
 
-    static native boolean nRecStart(String wavPath);
+    static native boolean nRecStart(String wavPath, int mode);
     static native long nRecStop();
 }

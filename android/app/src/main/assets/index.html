@@ -231,6 +231,15 @@ input[type=range].thin::-moz-range-thumb{width:10px;height:10px;background:var(-
 .info p,.info li{font-size:13px;color:#cfc8d6}.info h3{font-size:14px;font-weight:500;margin:16px 0 6px}.info a{color:var(--acc2)}
 table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px solid #2c2334;padding:6px 4px;text-align:left}td:last-child{text-align:right;font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+.seg3.two{grid-template-columns:repeat(2,1fr)}.seg3.four{grid-template-columns:repeat(4,1fr);gap:7px}
+.recbtn{width:100%;margin-top:12px;display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px}
+.recbtn i{width:9px;height:9px;border-radius:50%;background:var(--acc);flex:none}
+.recbtn.on{border-color:rgba(241,60,167,.6);color:var(--tx)}.recbtn.on i{box-shadow:0 0 10px var(--acc);animation:blink 1.1s ease-in-out infinite}
+.recList{margin-top:6px}
+.tsrc{display:flex;align-items:center;gap:12px}.tsrc>span{flex:1;font-size:11.5px;color:var(--mut);line-height:1.45;min-width:0;word-break:break-word}.tsrc>span b.n{color:var(--tx);font-weight:500}
+.fl{display:block;margin:16px 0 8px}
+.pbar{height:3px;background:#3d3248;border-radius:2px;overflow:hidden;margin:12px 0 0}.pbar i{display:block;height:100%;width:0;background:var(--grad);transition:width .15s linear}
+#tuneCard.flash{animation:flashc .9s ease}@keyframes flashc{0%{border-color:rgba(109,229,236,.7)}100%{border-color:var(--line)}}
 .hide{display:none!important}
 </style>
 </head>
@@ -267,6 +276,25 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
     <button class="pri grow hide" id="bStop">Ⅱ   Oturumu durdur</button>
   </div>
   <input type="file" id="fileIn" accept="audio/*" class="hide">
+  <div class="card" id="liveRec">
+    <div class="chead"><h2>Vokal kaydı</h2><span class="lbl s" id="lRecTime"></span></div>
+    <div class="seg3 two" id="lRecMode"><button data-m="1" class="on">Autotune'lu</button><button data-m="2">Ham (autotunesuz)</button></div>
+    <button class="recbtn" id="bLRec"><i></i><span id="lRecLbl">Kaydı başlat</span></button>
+    <p class="small" style="margin:10px 0 0">Yalnız sesin kaydedilir, beat girmez. <b>Ham</b> seçersen mikrofon olduğu gibi kaydedilir; autotune'u sonra aşağıdan eklersin.</p>
+    <div class="recList"></div>
+  </div>
+  <div class="card" id="tuneCard">
+    <h2>Sonradan autotune</h2>
+    <div class="tsrc"><span id="tSrc">Kaynak seçilmedi. Bir kaydın altındaki <b>+ Autotune</b>'a dokun ya da telefondan bir ses dosyası seç.</span><button class="sec" id="bTFile">Dosya seç</button></div>
+    <input type="file" id="tuneIn" accept="audio/*" class="hide">
+    <span class="lbl s fl">Stil</span>
+    <div class="seg3 four" id="tStyle"><button data-s="natural" class="on">Doğal</button><button data-s="modern">Modern</button><button data-s="hard">Sert</button><button data-s="preset">Preset</button></div>
+    <span class="lbl s fl">Ton</span>
+    <div class="row"><select id="tKey" style="flex:1"></select><select id="tScale" style="flex:1.3"></select></div>
+    <button class="pri" id="bTune" style="width:100%;margin-top:14px">Autotune uygula</button>
+    <div class="pbar"><i id="tBar"></i></div>
+    <p class="small" id="tTx" style="margin:8px 0 0">Ton “Otomatik” iken söylediğin notalardan bulunur. Sonuç yeni bir kayıt olarak listeye eklenir; orijinal silinmez. Yalnız vokal içeren kayıtlarda doğru çalışır (beat'li kayıtta beat de “düzeltilmeye” çalışılır).</p>
+  </div>
   <div class="card">
     <h2>Hızlı ayar</h2>
     <div class="row"><div style="flex:1" id="qKey"></div><div style="flex:1.4" id="qScale"></div></div>
@@ -342,7 +370,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
   <div class="card"><h2>Kayıtlar</h2>
     <div class="ctl nat hide"><label><span>Kayıt senkronu (ses beat'e göre erken/geç ise)</span><em id="trimTx">0 ms</em></label><input type="range" id="kTrim" min="-250" max="250" step="5" value="0"></div>
     <p class="small" style="margin:0 0 6px">Kayıt = işlenmiş sesin + beat. Uygulamada kayıtta beat, ölçülen gecikme kadar kaydırılır; böylece Bluetooth'ta bile sesin beat'e oturur.</p>
-    <div id="recList"></div>
+    <div id="recList" class="recList"></div>
   </div>
   <div class="card"><h2>Hoparlör / soundbar çıkışı</h2>
     <div class="nat hide"><div class="ctl"><label><span>Çıkış cihazı</span></label><div class="row"><select id="outSel" style="flex:1"></select><button id="bOutRef">↻</button></div></div></div>
@@ -446,7 +474,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
 <h3>Presetler ne kadar farklı?</h3>
 <p>Aynı test vokali her presetten geçirilip çıktılar karşılaştırılır (16 bantlı spektrum, reverb/delay kuyruğu, perde sıkılığı). Önceki sürümde 149 presetin 131'inin neredeyse aynı duyulan bir “ikizi” vardı; ton EQ'su (gövde / netlik / hava / tiz kesme) eklendi, her sanatçıya ayrı tını ve mekân imzası verildi ve kaynaksız presetler otomatik olarak birbirinden uzaklaştırıldı. Şimdi 151 presetin 145'inin ikizi yok. Kaynaklı presetlere bu otomatik ayar uygulanmaz.</p>
 <h3>Testler (Node, 48 kHz)</h3>
-<table><tr><td>✅ sine 82.4 Hz<br><span class="small">detected 82.40 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 110 Hz<br><span class="small">detected 110.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 146.8 Hz<br><span class="small">detected 146.80 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 196 Hz<br><span class="small">detected 196.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 261.6 Hz<br><span class="small">detected 261.60 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 392 Hz<br><span class="small">detected 392.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 523.3 Hz<br><span class="small">detected 523.30 Hz, err 0.01 cents</span></td><td></td></tr><tr><td>✅ sine 659.3 Hz<br><span class="small">detected 659.30 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 830 Hz<br><span class="small">detected 830.00 Hz, err 0.01 cents</span></td><td></td></tr><tr><td>✅ sweep median error &lt; 5 cents<br><span class="small">median 1.18 c, p95 2.12 c, frames 1425</span></td><td></td></tr><tr><td>✅ vowel f0=98 Hz<br><span class="small">detected 98.00 Hz (0.00 c), YIN conf 0.982</span></td><td></td></tr><tr><td>✅ vowel f0=180 Hz<br><span class="small">detected 180.00 Hz (0.01 c), YIN conf 0.991</span></td><td></td></tr><tr><td>✅ vowel f0=262 Hz<br><span class="small">detected 262.00 Hz (0.00 c), YIN conf 0.996</span></td><td></td></tr><tr><td>✅ [Splice] chromatic, 446 Hz (+23c) -> A4 440<br><span class="small">out 440.00 Hz (-0.00 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] C major,<br><span class="small">455 Hz (+58c) -> A4 440 (A# not in scale)  out 440.00 Hz (0.00 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] chromatic, 459 Hz (+74c) -> A#4 466.16<br><span class="small">out 466.16 Hz (0.01 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] C major, vowel 151 Hz -> D3 146.83<br><span class="small">out 146.83 Hz (0.03 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] chromatic, 446 Hz (+23c) -> A4 440<br><span class="small">out 439.94 Hz (-0.23 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] C major,<br><span class="small">455 Hz (+58c) -> A4 440 (A# not in scale)  out 439.94 Hz (-0.24 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] chromatic, 459 Hz (+74c) -> A#4 466.16<br><span class="small">out 466.02 Hz (-0.52 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] C major, vowel 151 Hz -> D3 146.83<br><span class="small">out 146.79 Hz (-0.48 c from target)</span></td><td></td></tr><tr><td>✅ retune 0 ms: 90% of correction reached<br><span class="small">after 0.0 ms of voiced signal</span></td><td></td></tr><tr><td>✅ retune 25 ms: 90% of correction reached<br><span class="small">after 21.3 ms of voiced signal</span></td><td></td></tr><tr><td>✅ retune 100 ms: 90% of correction reached<br><span class="small">after 90.7 ms of voiced signal</span></td><td></td></tr><tr><td>✅ PSOLA keeps formant envelope while pitch moves +5 st<br><span class="small">pitch 246.9 Hz (-0.1 c), LPC F1 740 Hz (x0.95), envelope corr: preserved 0.902 vs shifted 0.761</span></td><td></td></tr><tr><td>✅ Splice mode moves formants with pitch (expected x1.33)<br><span class="small">pitch 246.9 Hz (0.0 c), LPC F1 1010 Hz (x1.29), envelope corr: preserved 0.679 vs shifted 1.000</span></td><td></td></tr><tr><td>✅ PSOLA formant +4 st raises F1 (expected ~x1.26)<br><span class="small">F1 935 Hz (x1.20), pitch 185.0 Hz</span></td><td></td></tr><tr><td>✅ [Splice] f0 110 Hz latency<br><span class="small">onset delay 4.52 ms, steady-state reported 4.53 ms (period 9.09 ms)</span></td><td></td></tr><tr><td>✅ [Splice] f0 220 Hz latency<br><span class="small">onset delay 4.77 ms, steady-state reported 4.76 ms (period 4.55 ms)</span></td><td></td></tr><tr><td>✅ [PSOLA] f0 110 Hz latency<br><span class="small">onset delay 18.54 ms, steady-state reported 21.63 ms (period 9.09 ms)</span></td><td></td></tr><tr><td>✅ [PSOLA] f0 220 Hz latency<br><span class="small">onset delay 17.15 ms, steady-state reported 11.18 ms (period 4.55 ms)</span></td><td></td></tr><tr><td>✅ noise: output finite &amp; limited<br><span class="small">peak 0.893</span></td><td></td></tr><tr><td>✅ noise: mostly classified unvoiced<br><span class="small">0.0% voiced frames</span></td><td></td></tr><tr><td>✅ silence -> silence<br><span class="small"></span></td><td></td></tr><tr><td>✅ steady 437 Hz tone flagged as feedback<br><span class="small"></span></td><td></td></tr><tr><td>✅ sung note with natural vibrato (±7 cents) not flagged<br><span class="small"></span></td><td></td></tr><tr><td>✅ measured RTL matches simulated<br><span class="small">measured 25.813 ms, true 25.708 ms</span></td><td></td></tr><tr><td>✅ [Splice] real-time factor<br><span class="small">avg 64.4 µs / 2667 µs block (2.4% of one core), worst 339 µs, 10 s audio in 241 ms</span></td><td></td></tr><tr><td>✅ [Splice] no retained heap growth (leak check) over 3750 blocks<br><span class="small">retained 12 KiB after GC; short-lived churn 1067 KiB (harness views + JIT number boxing; the native C++ engine is verified at 0 allocations)</span></td><td></td></tr><tr><td>✅ [PSOLA] real-time factor<br><span class="small">avg 70.0 µs / 2667 µs block (2.6% of one core), worst 196 µs, 10 s audio in 262 ms</span></td><td></td></tr><tr><td>✅ [PSOLA] no retained heap growth (leak check) over 3750 blocks<br><span class="small">retained -0 KiB after GC; short-lived churn 1025 KiB (harness views + JIT number boxing; the native C++ engine is verified at 0 allocations)</span></td><td></td></tr></table>
+<table><tr><td>✅ sine 82.4 Hz<br><span class="small">detected 82.40 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 110 Hz<br><span class="small">detected 110.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 146.8 Hz<br><span class="small">detected 146.80 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 196 Hz<br><span class="small">detected 196.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 261.6 Hz<br><span class="small">detected 261.60 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 392 Hz<br><span class="small">detected 392.00 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 523.3 Hz<br><span class="small">detected 523.30 Hz, err 0.01 cents</span></td><td></td></tr><tr><td>✅ sine 659.3 Hz<br><span class="small">detected 659.30 Hz, err 0.00 cents</span></td><td></td></tr><tr><td>✅ sine 830 Hz<br><span class="small">detected 830.00 Hz, err 0.01 cents</span></td><td></td></tr><tr><td>✅ sweep median error &lt; 5 cents<br><span class="small">median 1.18 c, p95 2.12 c, frames 1425</span></td><td></td></tr><tr><td>✅ vowel f0=98 Hz<br><span class="small">detected 98.00 Hz (0.00 c), YIN conf 0.982</span></td><td></td></tr><tr><td>✅ vowel f0=180 Hz<br><span class="small">detected 180.00 Hz (0.01 c), YIN conf 0.991</span></td><td></td></tr><tr><td>✅ vowel f0=262 Hz<br><span class="small">detected 262.00 Hz (0.00 c), YIN conf 0.996</span></td><td></td></tr><tr><td>✅ [Splice] chromatic, 446 Hz (+23c) -> A4 440<br><span class="small">out 440.00 Hz (-0.00 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] C major,<br><span class="small">455 Hz (+58c) -> A4 440 (A# not in scale)  out 440.00 Hz (0.00 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] chromatic, 459 Hz (+74c) -> A#4 466.16<br><span class="small">out 466.16 Hz (0.01 c from target)</span></td><td></td></tr><tr><td>✅ [Splice] C major, vowel 151 Hz -> D3 146.83<br><span class="small">out 146.83 Hz (0.03 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] chromatic, 446 Hz (+23c) -> A4 440<br><span class="small">out 439.94 Hz (-0.23 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] C major,<br><span class="small">455 Hz (+58c) -> A4 440 (A# not in scale)  out 439.94 Hz (-0.24 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] chromatic, 459 Hz (+74c) -> A#4 466.16<br><span class="small">out 466.02 Hz (-0.52 c from target)</span></td><td></td></tr><tr><td>✅ [PSOLA] C major, vowel 151 Hz -> D3 146.83<br><span class="small">out 146.79 Hz (-0.48 c from target)</span></td><td></td></tr><tr><td>✅ retune 0 ms: 90% of correction reached<br><span class="small">after 0.0 ms of voiced signal</span></td><td></td></tr><tr><td>✅ retune 25 ms: 90% of correction reached<br><span class="small">after 21.3 ms of voiced signal</span></td><td></td></tr><tr><td>✅ retune 100 ms: 90% of correction reached<br><span class="small">after 90.7 ms of voiced signal</span></td><td></td></tr><tr><td>✅ PSOLA keeps formant envelope while pitch moves +5 st<br><span class="small">pitch 246.9 Hz (-0.1 c), LPC F1 740 Hz (x0.95), envelope corr: preserved 0.902 vs shifted 0.761</span></td><td></td></tr><tr><td>✅ Splice mode moves formants with pitch (expected x1.33)<br><span class="small">pitch 246.9 Hz (0.0 c), LPC F1 1010 Hz (x1.29), envelope corr: preserved 0.679 vs shifted 1.000</span></td><td></td></tr><tr><td>✅ PSOLA formant +4 st raises F1 (expected ~x1.26)<br><span class="small">F1 935 Hz (x1.20), pitch 185.0 Hz</span></td><td></td></tr><tr><td>✅ [Splice] f0 110 Hz latency<br><span class="small">onset delay 4.52 ms, steady-state reported 4.53 ms (period 9.09 ms)</span></td><td></td></tr><tr><td>✅ [Splice] f0 220 Hz latency<br><span class="small">onset delay 4.77 ms, steady-state reported 4.76 ms (period 4.55 ms)</span></td><td></td></tr><tr><td>✅ [PSOLA] f0 110 Hz latency<br><span class="small">onset delay 18.54 ms, steady-state reported 21.63 ms (period 9.09 ms)</span></td><td></td></tr><tr><td>✅ [PSOLA] f0 220 Hz latency<br><span class="small">onset delay 17.15 ms, steady-state reported 11.18 ms (period 4.55 ms)</span></td><td></td></tr><tr><td>✅ noise: output finite &amp; limited<br><span class="small">peak 0.893</span></td><td></td></tr><tr><td>✅ noise: mostly classified unvoiced<br><span class="small">0.0% voiced frames</span></td><td></td></tr><tr><td>✅ silence -> silence<br><span class="small"></span></td><td></td></tr><tr><td>✅ steady 437 Hz tone flagged as feedback<br><span class="small"></span></td><td></td></tr><tr><td>✅ sung note with natural vibrato (±7 cents) not flagged<br><span class="small"></span></td><td></td></tr><tr><td>✅ measured RTL matches simulated<br><span class="small">measured 25.813 ms, true 25.708 ms</span></td><td></td></tr><tr><td>✅ [Splice] real-time factor<br><span class="small">avg 97.8 µs / 2667 µs block (3.7% of one core), worst 843 µs, 10 s audio in 367 ms</span></td><td></td></tr><tr><td>✅ [Splice] no retained heap growth (leak check) over 3750 blocks<br><span class="small">retained 12 KiB after GC; short-lived churn 554 KiB (harness views + JIT number boxing; the native C++ engine is verified at 0 allocations)</span></td><td></td></tr><tr><td>✅ [PSOLA] real-time factor<br><span class="small">avg 139.0 µs / 2667 µs block (5.2% of one core), worst 1513 µs, 10 s audio in 521 ms</span></td><td></td></tr><tr><td>✅ [PSOLA] no retained heap growth (leak check) over 3750 blocks<br><span class="small">retained -0 KiB after GC; short-lived churn 1025 KiB (harness views + JIT number boxing; the native C++ engine is verified at 0 allocations)</span></td><td></td></tr></table>
 <h3>Kaynaklar</h3>
 <ul>
 <li><a href="https://cagnazzo.wp.imt.fr/files/2013/05/2002_JASA_YIN.pdf" target="_blank">de Cheveigné &amp; Kawahara — YIN (JASA 2002)</a></li>
@@ -1994,6 +2022,140 @@ function renderBeat(opt) {
 const BeatGen = { parseChords, suggestChords, keyFromChords, renderBeat, STYLES: BG_STYLES };
 if (typeof module !== 'undefined') module.exports = BeatGen;
 </script>
+<script>'use strict';
+// Offline auto-tune for a finished take (recorded without tuning, or any vocal file).
+// 1) key: the live engine runs in bypass over the take and every stable sung note is counted
+//    into a pitch-class histogram, which is matched to the Krumhansl-Kessler key profiles;
+// 2) tune: the same engine as the live path runs over the whole file with the chosen style.
+// Both passes yield to the UI every ~0.4 s of audio, so the page stays responsive.
+(function (root) {
+  const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const SCALE_PC = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10] };
+  // correction styles: only the correction keys change; tone/effects come from the current settings.
+  // Offline there is no latency budget, so the formant-preserving PSOLA voice (mode 1) is used where it sounds better.
+  const STYLES = {
+    natural: { label: 'Doğal', o: { retuneMs: 50, humanize: 40, flex: 25, vibrato: 0, mode: 1 } },
+    modern: { label: 'Modern pop', o: { retuneMs: 15, humanize: 15, flex: 0, vibrato: -30, mode: 1 } },
+    hard: { label: 'Sert efekt', o: { retuneMs: 0, humanize: 0, flex: 0, vibrato: -100, mode: 0 } },
+    preset: { label: 'Aktif preset', o: {} },
+  };
+
+  function corr(a, b, rot) {
+    let ma = 0, mb = 0; for (let i = 0; i < 12; i++) { ma += a[i]; mb += b[i]; } ma /= 12; mb /= 12;
+    let sab = 0, saa = 0, sbb = 0;
+    for (let i = 0; i < 12; i++) { const x = a[(i + rot) % 12] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+    return sab / Math.sqrt(saa * sbb + 1e-20);
+  }
+  // pitch-class histogram -> { key, scale, conf }
+  // For tuning what matters is the set of notes: pick the diatonic scale that holds the most sung time
+  // (a short melody can fit several profiles equally well), then name its tonic with the key profiles.
+  function keyFromHist(h) {
+    let tot = 0; for (let i = 0; i < 12; i++) tot += h[i];
+    if (!(tot > 0)) return { key: 0, scale: 'major', conf: 0 };
+    const cov = []; for (let k = 0; k < 12; k++) { let c = 0; for (const d of SCALE_PC.major) c += h[(k + d) % 12]; cov.push(c / tot); }
+    const top = Math.max(...cov);
+    let best = -2, key = 0, scale = 'major', second = 0;
+    for (let k = 0; k < 12; k++) {
+      if (cov[k] < top - 0.015) { if (cov[k] > second) second = cov[k]; continue; }
+      for (const [prof, name, t] of [[MAJ, 'major', k], [MIN, 'minor', (k + 9) % 12]]) { const r = corr(h, prof, t); if (r > best) { best = r; key = t; scale = name; } }
+    }
+    return { key, scale, conf: Math.max(0, Math.min(1, (top - second) * 5 + (top > 0.95 ? 0.3 : 0))), coverage: top };
+  }
+  function maskFor(key, scale) { const m = new Array(12).fill(0); for (const d of SCALE_PC[scale]) m[(key + d) % 12] = 1; return m; }
+
+  // channels -> one mono track, levelled so the take sits where a live mic does (active RMS ~ -20 dBFS, peak <= 0.9)
+  function prepare(chans) {
+    const n = chans[0].length, x = new Float32Array(n);
+    for (const c of chans) for (let i = 0; i < n; i++) x[i] += c[i] / chans.length;
+    const W = 1024; let e = 0, cnt = 0, pk = 0;
+    for (let s = 0; s + W <= n; s += W) {
+      let q = 0; for (let i = s; i < s + W; i++) { const v = x[i]; q += v * v; if (v > pk) pk = v; else if (-v > pk) pk = -v; }
+      q /= W; if (q > 1e-5) { e += q; cnt++; }   // frames above ~-50 dBFS
+    }
+    if (!cnt || pk < 1e-4) return { x, gain: 1, silent: true };
+    const rms = Math.sqrt(e / cnt), g = Math.min(0.1 / rms, 0.9 / pk);
+    for (let i = 0; i < n; i++) x[i] *= g;
+    return { x, gain: g, silent: false };
+  }
+
+  const tick = () => new Promise(r => setTimeout(r, 0));
+
+  // pass 1: which notes were sung -> key. Engine in bypass, chromatic, one sample per control hop.
+  async function analyzeKey(x, sr, Engine, base, onProg) {
+    const e = new Engine(sr);
+    e.setParams(Object.assign({}, base, { bypass: true, mask: new Array(12).fill(1), howlGuard: false, speaker: 0, gateDb: -50, revMix: 0, dlyMix: 0, compRatio: 1 }));
+    const B = e.hop, L = new Float32Array(B), R = new Float32Array(B), hist = new Float64Array(12);
+    let voicedHops = 0, last = 0;
+    for (let s = 0; s + B <= x.length; s += B) {
+      e.process(x.subarray(s, s + B), L, R, B);
+      if (e.voiced && e.f0 > 0 && e.conf > 0.5) {
+        const m = e.inSmooth, d = Math.abs(m - Math.round(m));   // smoothed (~0.12 s): vibrato averages out
+        hist[((Math.round(m) % 12) + 12) % 12] += Math.max(0, 1 - 2.5 * d);   // glides and slides count little
+        voicedHops++;
+      }
+      if (s - last > sr * 0.4) { last = s; if (onProg) onProg(s / x.length); await tick(); }
+    }
+    const k = keyFromHist(hist);
+    k.voicedSec = voicedHops * B / sr; k.hist = Array.from(hist);
+    return k;
+  }
+
+  // pass 2: the live engine over the whole take. Returns stereo, aligned to the input (engine latency removed).
+  async function tune(x, sr, Engine, params, onProg) {
+    const pad = Math.round(sr * Math.min(3, 0.4 + (params.revMix > 0 ? params.revTime || 1 : 0) + (params.dlyMix > 0 ? 1 : 0)));
+    const total = x.length + pad, B = 512, inp = new Float32Array(B), L = new Float32Array(total), R = new Float32Array(total);
+    const e = new Engine(sr); e.setParams(params);
+    let latSum = 0, latN = 0, last = 0;
+    for (let s = 0; s < total; s += B) {
+      const n = Math.min(B, total - s);
+      inp.fill(0); if (s < x.length) inp.set(x.subarray(s, Math.min(x.length, s + n)));
+      e.process(inp, L.subarray(s, s + n), R.subarray(s, s + n), n);
+      if (e.voiced) { latSum += e.latency + e.LA; latN++; }
+      if (s - last > sr * 0.4) { last = s; if (onProg) onProg(s / total); await tick(); }
+    }
+    const shift = Math.max(0, Math.round(latN ? latSum / latN : e.LA));
+    let end = total; while (end > x.length + shift && Math.abs(L[end - 1]) < 1e-4 && Math.abs(R[end - 1]) < 1e-4) end--;
+    end = Math.min(total, end + Math.round(sr * 0.05));
+    return { L: L.slice(shift, end), R: R.slice(shift, end), shiftMs: shift * 1000 / sr };
+  }
+
+  // whole job: chans (Float32Array[]) -> { L, R, key, scale, conf, auto }
+  // opt: { style, key, scale ('auto' key: null), base (engine params from the UI), voicedMin }
+  async function run(chans, sr, Engine, opt, onProg) {
+    const p = prepare(chans);
+    if (p.silent) throw new Error('silent');
+    const prog = (a, b) => f => onProg && onProg(a + (b - a) * f);
+    let key = opt.key, scale = opt.scale, conf = 1, auto = false;
+    if (key == null) {
+      const k = await analyzeKey(p.x, sr, Engine, opt.base, prog(0, 0.3));
+      if (k.voicedSec < (opt.voicedMin || 1.5)) throw new Error('novoice');
+      key = k.key; scale = k.scale; conf = k.conf; auto = true;
+    }
+    const st = STYLES[opt.style] || STYLES.natural;
+    const params = Object.assign({}, opt.base, st.o, {
+      mask: auto || !opt.mask ? maskFor(key, scale === 'minor' ? 'minor' : 'major') : opt.mask,
+      bypass: false, transpose: 0, howlGuard: false, speaker: 0, inGainDb: 0, gateDb: Math.min(opt.base.gateDb == null ? -55 : opt.base.gateDb, -50),
+    });
+    const out = await tune(p.x, sr, Engine, params, prog(auto ? 0.3 : 0, 1));
+    return Object.assign(out, { key, scale, conf, auto, style: opt.style });
+  }
+
+  // 16-bit PCM stereo WAV (44-byte header), the format the Android m4a encoder expects
+  function wav16(L, R, sr) {
+    const n = L.length, buf = new ArrayBuffer(44 + n * 4), v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n * 4, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 2, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 4, true);
+    const q = s => { s = s > 1 ? 1 : s < -1 ? -1 : s; return Math.round(s * 32767); };
+    for (let i = 0, o = 44; i < n; i++, o += 4) { v.setInt16(o, q(L[i]), true); v.setInt16(o + 2, q(R[i]), true); }
+    return new Uint8Array(buf);
+  }
+
+  const Retune = { STYLES, keyFromHist, maskFor, prepare, analyzeKey, tune, run, wav16 };
+  if (typeof module !== 'undefined') module.exports = Retune; else root.Retune = Retune;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -2595,54 +2757,62 @@ $('#chordIn').onchange = async e => {
 };
 
 // --- recording ---
-let recOn = false, webRec = null, webChunks = [], recDest = null, recT0 = 0, recPlaying = '', delArmRec = '';
+let recOn = false, recMode = 0, recSrc = [], webRec = null, webChunks = [], recDest = null, recT0 = 0, recPlaying = '', delArmRec = '';
 const webRecs = [];
 function monitorLagMs() { const t = lastT || []; return nativeActive ? (t[14] || 0) + (t[15] || 0) + (t[20] || 0) + (t[7] || 0) : 0; }
-async function recToggle() {
+async function recToggle(mode) {
   if (!recOn) {
+    recMode = mode === 1 || mode === 2 ? mode : 0;
     if (AND) {
       if (!nativeActive) { await startMic(); if (!nativeActive) { kmsg('Ses motoru başlatılamadı.', 'err'); return; } await new Promise(r => setTimeout(r, 400)); }
-      window.CanliNative.beatCtl(5, Math.max(0, monitorLagMs() + K.trim) / 1000);
-      if (!window.CanliNative.recStart()) { kmsg('Kayıt başlatılamadı (depolama?).', 'err'); return; }
+      if (recMode === 0) window.CanliNative.beatCtl(5, Math.max(0, monitorLagMs() + K.trim) / 1000);
+      if (!window.CanliNative.recStart(recMode)) { kmsg('Kayıt başlatılamadı (depolama?).', 'err'); return; }
     } else {
       if (!ctx || !node) { kmsg('Önce Canlı sekmesinden mikrofonu (ya da bir dosyayı) başlat.', 'err'); return; }
       if (!window.MediaRecorder) { kmsg('Bu tarayıcı kayıt desteklemiyor.', 'err'); return; }
-      recDest = ctx.createMediaStreamDestination(); node.connect(recDest); if (K.gainNode && K.c === ctx) K.gainNode.connect(recDest);
+      recDest = ctx.createMediaStreamDestination();
+      recSrc = recMode === 2 && srcNode ? [srcNode] : [node].concat(recMode === 0 && K.gainNode && K.c === ctx ? [K.gainNode] : []);
+      recSrc.forEach(n => n.connect(recDest));
       webChunks = []; const mr = webRec = new MediaRecorder(recDest.stream);
       mr.ondataavailable = e => { if (e.data && e.data.size) webChunks.push(e.data); };
       mr.onstop = () => { const blob = new Blob(webChunks, { type: mr.mimeType || 'audio/webm' });
-        webRecs.unshift({ name: 'VoxPulse_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + (/mp4/.test(blob.type) ? '.m4a' : '.webm'), url: URL.createObjectURL(blob), blob, kb: blob.size >> 10 }); renderRecs(); };
+        webRecs.unshift({ name: ['VoxPulse_', 'Vokal_', 'Ham_'][recMode] + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + (/mp4/.test(blob.type) ? '.m4a' : '.webm'), url: URL.createObjectURL(blob), blob, kb: blob.size >> 10 }); renderRecs(); };
       mr.start(); recT0 = performance.now();
     }
-    recOn = true; kmsg('Kayıt başladı.');
+    recOn = true; if (recMode === 0) kmsg('Kayıt başladı.'); else msg(recMode === 2 ? 'Ham vokal kaydı başladı (autotunesuz).' : 'Vokal kaydı başladı.');
   } else {
     recOn = false;
     if (AND) { window.CanliNative.recStop(); kmsg('Kayıt dönüştürülüyor…'); }
-    else { try { webRec.stop(); } catch (e) {} try { node.disconnect(recDest); } catch (e) {} recDest = null; kmsg('Kayıt tamamlandı.', 'ok'); }
+    else { try { webRec.stop(); } catch (e) {} recSrc.forEach(n => { try { n.disconnect(recDest); } catch (e) {} }); recSrc = []; recDest = null; (recMode === 0 ? kmsg : msg)('Kayıt tamamlandı.', 'ok'); }
   }
   $('#bRec').classList.toggle('on', recOn); $('#recLbl').textContent = recOn ? 'Kaydı bitir' : 'Bu kaydı al';
+  $('#bLRec').classList.toggle('on', recOn); $('#lRecLbl').textContent = recOn ? 'Kaydı bitir' : 'Kaydı başlat';
 }
-$('#bRec').onclick = recToggle;
+$('#bRec').onclick = () => recToggle(0);
+{ let lm = 1; const bs = Array.from(document.querySelectorAll('#lRecMode button'));
+  bs.forEach(b => b.onclick = () => { if (recOn) return; lm = +b.dataset.m; bs.forEach(x => x.classList.toggle('on', x === b)); });
+  $('#bLRec').onclick = () => recToggle(lm); }
 window.__canliStopped = () => { if (nativeActive) { nativeActive = false; stop(); msg('Bildirimden durduruldu.'); } };
 if ($('#bBg')) $('#bBg').onclick = async () => {
   if (!nativeActive) { await startMic(); if (!nativeActive) { kmsg('Ses motoru başlatılamadı (izin gerekiyorsa verip tekrar bas).', 'err'); return; } }
   setVal('outDb', 10); if (S.compRatio < 4) setVal('compRatio', 4); if (S.compThr > -24) setVal('compThr', -24);
   kmsg('Arka plan modu açık. Şimdi YouTube’a geç; VoxPulse çalışmaya devam eder.', 'ok');
 };
-window.__canliRecDone = name => { kmsg(name ? `Kaydedildi: ${name}` : 'Kayıt çok kısaydı, silindi.', name ? 'ok' : ''); renderRecs(); };
+window.__canliRecDone = name => { (recMode === 0 && !T.saving ? kmsg : msg)(name ? `Kaydedildi: ${name}` : 'Kayıt çok kısaydı, silindi.', name ? 'ok' : ''); if (T.saving) tuneSaved(name); renderRecs(); };
 window.__canliPlayDone = () => { recPlaying = ''; renderRecs(); };
 function renderRecs() {
-  const box = $('#recList'); let h = '';
+  let h = '';
   if (AND) {
     let list = []; try { list = JSON.parse(window.CanliNative.recList()); } catch (e) {}
-    for (const r of list) h += `<div class="rec"><span>${esc(r.name)} · ${(r.kb / 1024).toFixed(1)} MB</span><button data-n="${esc(r.name)}" data-a="play">${recPlaying === r.name ? '■ Durdur' : '▶ Dinle'}</button><button data-n="${esc(r.name)}" data-a="share" class="sec">Paylaş</button><button data-n="${esc(r.name)}" data-a="del">${delArmRec === r.name ? 'Emin misin?' : 'Sil'}</button></div>`;
+    for (const r of list) h += `<div class="rec"><span>${esc(r.name)} · ${(r.kb / 1024).toFixed(1)} MB</span><button data-n="${esc(r.name)}" data-a="play">${recPlaying === r.name ? '■ Durdur' : '▶ Dinle'}</button><button data-n="${esc(r.name)}" data-a="share" class="sec">Paylaş</button><button data-n="${esc(r.name)}" data-a="tune">+ Autotune</button><button data-n="${esc(r.name)}" data-a="del">${delArmRec === r.name ? 'Emin misin?' : 'Sil'}</button></div>`;
   } else {
-    webRecs.forEach((r, i) => { h += `<div class="rec"><span>${esc(r.name)} · ${(r.kb / 1024).toFixed(1)} MB</span><audio controls src="${r.url}"></audio><button data-w="${i}" data-a="share" class="sec">Paylaş / indir</button><button data-w="${i}" data-a="del">Sil</button></div>`; });
+    webRecs.forEach((r, i) => { h += `<div class="rec"><span>${esc(r.name)} · ${(r.kb / 1024).toFixed(1)} MB</span><audio controls src="${r.url}"></audio><button data-w="${i}" data-a="share" class="sec">Paylaş / indir</button><button data-w="${i}" data-a="tune">+ Autotune</button><button data-w="${i}" data-a="del">Sil</button></div>`; });
   }
-  box.innerHTML = h || '<p class="small">Henüz kayıt yok.</p>';
+  document.querySelectorAll('.recList').forEach(box => { box.innerHTML = h || '<p class="small">Henüz kayıt yok.</p>'; });
 }
-$('#recList').addEventListener('click', async e => {
-  const b = e.target.closest('button[data-a]'); if (!b) return; const act = b.dataset.a;
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.recList button[data-a]'); if (!b) return; const act = b.dataset.a;
+  if (act === 'tune') { tuneSource(AND ? { kind: 'and', name: b.dataset.n } : { kind: 'blob', name: webRecs[+b.dataset.w].name, blob: webRecs[+b.dataset.w].blob }); return; }
   if (AND) {
     const n = b.dataset.n;
     if (act === 'play') { if (recPlaying === n) { window.CanliNative.recPlayStop(); recPlaying = ''; } else if (window.CanliNative.recPlay(n)) recPlaying = n; }
@@ -2672,6 +2842,70 @@ if (AND) {
   document.querySelector('nav button[data-t="t-kar"]').addEventListener('click', fillOutputs);
 }
 
+// --- offline auto-tune of a finished take ---
+const T = { src: null, style: 'natural', busy: false, saving: false, info: '' };
+let DSPLIB = null;
+function dspLib() { if (!DSPLIB) DSPLIB = new Function($('#dsp-src').textContent + '\nreturn { AutoTuneEngine, DEFAULT_PARAMS };')(); return DSPLIB; }
+{ const k = $('#tKey'); k.innerHTML = '<option value="auto">Otomatik</option>' + NOTES.map((n, i) => `<option value="${i}">${n}</option>`).join('');
+  const sc = $('#tScale'); sc.innerHTML = Object.keys(SCALES).filter(x => x !== 'custom').map(x => `<option value="${x}">${SCALE_TR[x]}</option>`).join(''); sc.value = 'minor';
+  const syncSc = () => { sc.disabled = k.value === 'auto'; }; k.onchange = syncSc; syncSc();
+  const bs = Array.from(document.querySelectorAll('#tStyle button'));
+  bs.forEach(b => b.onclick = () => { T.style = b.dataset.s; bs.forEach(x => x.classList.toggle('on', x === b)); }); }
+function tuneProg(f, tx) { $('#tBar').style.width = (Math.max(0, Math.min(1, f)) * 100).toFixed(1) + '%'; if (tx != null) $('#tTx').textContent = tx; }
+function tuneSource(src) {
+  T.src = src; $('#tSrc').innerHTML = `Kaynak: <b class="n">${esc(src.name)}</b>`;
+  tuneProg(0, /^VoxPulse_/.test(src.name) ? 'Bu kayıtta beat de var: autotune en iyi yalnız vokal kayıtlarında (Ham_ / Vokal_) çalışır.' : 'Stil ve tonu seç, sonra “Autotune uygula”ya bas.');
+  if (!$('#t-live').classList.contains('act')) goTab('t-live');
+  setTimeout(() => { const c = $('#tuneCard'); c.scrollIntoView({ behavior: 'smooth', block: 'start' }); c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash'); }, 80);
+}
+$('#bTFile').onclick = () => $('#tuneIn').click();
+$('#tuneIn').onchange = e => { const f = e.target.files[0]; if (f) tuneSource({ kind: 'blob', name: f.name, blob: f }); e.target.value = ''; };
+function b64ToBytes(b) { const s = atob(b), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function bytesToB64(u) { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function tuneRead(src) {
+  if (src.kind === 'blob') return src.blob;
+  const size = window.CanliNative.recSize(src.name); if (!(size > 0)) throw new Error('read');
+  const out = new Uint8Array(size), CH = 393216;
+  for (let off = 0; off < size; off += CH) {
+    const p = b64ToBytes(window.CanliNative.recRead(src.name, off, CH)); if (!p.length) throw new Error('read');
+    out.set(p, off); tuneProg(0.02 * off / size, 'Kayıt okunuyor…'); await new Promise(r => setTimeout(r, 0));
+  }
+  return new Blob([out]);
+}
+async function tuneSave(L, R, sr, name) {
+  const wav = Retune.wav16(L, R, sr);
+  if (!AND) { const blob = new Blob([wav], { type: 'audio/wav' }); webRecs.unshift({ name, url: URL.createObjectURL(blob), blob, kb: blob.size >> 10 }); renderRecs(); tuneSaved(name); return; }
+  if (!window.CanliNative.saveBegin(name)) throw new Error('save');
+  T.saving = true; const CH = 196608;
+  for (let off = 0; off < wav.length; off += CH) { if (!window.CanliNative.saveChunk(bytesToB64(wav.subarray(off, off + CH)))) { T.saving = false; throw new Error('save'); } await new Promise(r => setTimeout(r, 0)); }
+  tuneProg(1, 'Sıkıştırılıyor (m4a)…'); window.CanliNative.saveEnd(sr);   // __canliRecDone → tuneSaved
+}
+function tuneSaved(name) { T.saving = false; tuneProg(1, name ? `Hazır: ${name}. ${T.info}` : 'Kaydedilemedi.'); if (name) msg(`Autotune eklendi: ${name}`, 'ok'); }
+$('#bTune').onclick = async () => {
+  if (T.busy || T.saving) return;
+  if (!T.src) { tuneProg(0, 'Önce bir kayıt ya da dosya seç.'); return; }
+  T.busy = true; $('#bTune').disabled = true; $('#bTune').textContent = 'İşleniyor…';
+  try {
+    tuneProg(0, 'Kayıt açılıyor…');
+    const SR = 44100, buf = await decodeFile(await tuneRead(T.src), SR);
+    if (buf.duration > 600) throw new Error('long');
+    const chans = []; for (let c = 0; c < buf.numberOfChannels; c++) chans.push(buf.getChannelData(c));
+    const ks = $('#tKey').value, auto = ks === 'auto', key = auto ? null : +ks, scale = $('#tScale').value;
+    const mask = auto ? null : NOTES.map((_, i) => SCALES[scale].includes(((i - key) % 12 + 12) % 12) ? 1 : 0);
+    const L = dspLib(), t0 = performance.now();
+    const r = await Retune.run(chans, SR, L.AutoTuneEngine, { style: T.style, key, scale, mask, base: Object.assign({}, L.DEFAULT_PARAMS, engineParams()) },
+      f => tuneProg(0.02 + f * 0.93, (auto && f < 0.3 ? 'Ton bulunuyor… ' : 'Autotune uygulanıyor… ') + Math.round(f * 100) + '%'));
+    T.info = `Ton: ${NOTES[r.key]} ${SCALE_TR[r.scale] || r.scale}${r.auto ? ` (otomatik, güven %${Math.round(r.conf * 100)})` : ''} · stil: ${Retune.STYLES[r.style].label} · ${((performance.now() - t0) / 1000).toFixed(0)} sn`;
+    const stem = T.src.name.replace(/\.[A-Za-z0-9]+$/, '').replace(/^(Ham|Vokal|Tuned)_/, '');
+    tuneProg(0.96, 'Kaydediliyor…');
+    await tuneSave(r.L, r.R, SR, `Tuned_${T.style}_${stem}.wav`);
+  } catch (e) {
+    T.saving = false;
+    const m = { silent: 'Kayıt sessiz görünüyor.', novoice: 'Kayıtta yeterince net söylenmiş nota bulunamadı (en az ~1.5 sn).', long: 'Kayıt 10 dakikadan uzun; daha kısa bir parça seç.', read: 'Kayıt okunamadı.', save: 'Sonuç kaydedilemedi (depolama?).' }[e && e.message];
+    tuneProg(0, m || 'Dosya açılamadı ya da işlenemedi: ' + (e && e.message || e));
+  } finally { T.busy = false; $('#bTune').disabled = false; $('#bTune').textContent = 'Autotune uygula'; }
+};
+
 // --- System 01 UI glue: preset card, retune hero, vocal space ---
 $('#bEditGo').onclick = () => goTab('t-edit');
 { const ps = () => { $('#presetSub').textContent = `${NOTES[S.key]} ${SCALE_TR[S.scale]}  /  retune ${S.retuneMs} ms`; };
@@ -2693,6 +2927,7 @@ function ktick() {
   if (!seeking && K.len) { const ks = $('#kSeek'); ks.value = Math.round(pos / K.len * 1000); paint(ks); }
   if (AND) $('#recTime').textContent = recOn && lastT && lastT[24] >= 0 ? fmtT(lastT[24]) : '';
   else $('#recTime').textContent = recOn ? fmtT((performance.now() - recT0) / 1000) : '';
+  $('#lRecTime').textContent = recOn ? '● ' + $('#recTime').textContent : '';
   if (K.lyr && K.lyr.synced) {
     // what is heard lags the engine position by the output latency (large on Bluetooth)
     const outMs = nativeActive && lastT ? (lastT[14] || 0) : ctx ? ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000 : 0;

@@ -27,6 +27,7 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
   canlitune::NativeBridge bridge;
   canlitune::BackingTrack beat;
   canlitune::Recorder rec;
+  std::atomic<int> recMode{0};  // 0 = voice + beat (karaoke take), 1 = tuned voice only, 2 = raw mic (no tuning)
   int sampleRate() const { return sr; }
 
   std::string start(int sdkInt, int micId, int outId) {
@@ -77,9 +78,12 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
       fifo.pull(inBuf.data(), n);
       bridge.render(inBuf.data(), L.data(), R.data(), n);
       beat.render(bL.data(), bR.data(), rL.data(), rR.data(), n, sr);
-      // recording mix: voice + beat delayed by the round-trip latency (so the take is in time)
-      for (int i = 0; i < n; i++) { rL[i] += L[i]; rR[i] += R[i]; }
-      rec.push(rL.data(), rR.data(), n);
+      // recording mix: voice + beat delayed by the round-trip latency (so the take is in time),
+      // or the voice alone, or the untouched mic signal (to be tuned later)
+      const int rm = recMode.load(std::memory_order_relaxed);
+      if (rm == 0) { for (int i = 0; i < n; i++) { rL[i] += L[i]; rR[i] += R[i]; } rec.push(rL.data(), rR.data(), n); }
+      else if (rm == 1) rec.push(L.data(), R.data(), n);
+      else rec.push(inBuf.data(), inBuf.data(), n);
       for (int i = 0; i < n; i++) {
         o[2 * (done + i)] = canlitune::softClip(L[i] + bL[i]);
         o[2 * (done + i) + 1] = canlitune::softClip(R[i] + bR[i]);
@@ -228,7 +232,8 @@ JNIEXPORT void JNICALL Java_com_canlitune_app_NativeAudio_nBeatCtl(JNIEnv*, jcla
   }
 }
 // ---- recorder ----
-JNIEXPORT jboolean JNICALL Java_com_canlitune_app_NativeAudio_nRecStart(JNIEnv* env, jclass, jstring path) {
+JNIEXPORT jboolean JNICALL Java_com_canlitune_app_NativeAudio_nRecStart(JNIEnv* env, jclass, jstring path, jint mode) {
+  gDuplex()->recMode.store(mode < 0 || mode > 2 ? 0 : (int)mode);
   const char* p = env->GetStringUTFChars(path, nullptr);
   bool ok = gDuplex()->rec.start(p, gDuplex()->sampleRate());
   env->ReleaseStringUTFChars(path, p);
