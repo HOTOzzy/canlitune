@@ -62,6 +62,17 @@ jobs:
         run: cp android/app/build/outputs/apk/release/app-release.apk VoxPulse.apk
       - uses: actions/upload-artifact@v4
         with: { name: VoxPulse-android, path: VoxPulse.apk }
+      - name: Publish speaker-mode test build (pre-release, never "latest")
+        if: github.ref == 'refs/heads/hoparlor-aec'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: test-hoparlor
+          target_commitish: ${{ github.sha }}
+          name: VoxPulse test (Hoparlör modu)
+          prerelease: true
+          make_latest: false
+          files: VoxPulse.apk
+          body: Hoparlör modu deneme sürümü. Kararlı sürüm için en son release'i kullan.
       - name: Publish as GitHub release (direct phone download)
         if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
