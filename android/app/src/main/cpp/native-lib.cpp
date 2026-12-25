@@ -6,9 +6,11 @@
 // frames — previously the source of periodic clicks/crackle.
 //
 // Two stream profiles (chosen by the Java side, see MainActivity.Bridge.start):
-// - headphones (useAec = false): exclusive, low latency, VoicePerformance mic: no system processing at all
-// - loudspeaker (useAec = true): shared, VoiceCommunication mic with an audio session, so the platform's echo
-//   canceller runs on the capture path. Costs latency, which matters less than feedback on a loudspeaker.
+// - fast (useAec = false): exclusive, low latency, VoicePerformance mic: no system processing at all. Headphones, and
+//   by default the loudspeaker too, where the DSP core's feedback hunter does the protecting.
+// - echo cancelling (useAec = true, opt-in): shared, VoiceCommunication mic with an audio session, so the platform's
+//   canceller runs on the capture path. A session rules out AAudio's MMAP path and the voice-call route has long
+//   buffers, so live monitoring is clearly late.
 #include <jni.h>
 #include <android/log.h>
 #include <cstring>  // Oboe 1.9 FullDuplexStream.h uses memset without including it
@@ -62,8 +64,14 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
       outBufFrames.store(out->getBufferSizeInFrames());
       mmap.store(OboeExtensions::isMMapUsed(out.get()) ? 1 : 0);
     }
+    if (out && in) {  // which path did the system really give us? (bits, see nTelemetry)
+      path.store((OboeExtensions::isMMapUsed(out.get()) ? 1 : 0) | (out->getPerformanceMode() == PerformanceMode::LowLatency ? 2 : 0) |
+                 (out->getSharingMode() == SharingMode::Exclusive ? 4 : 0) | (OboeExtensions::isMMapUsed(in.get()) ? 8 : 0) |
+                 (in->getPerformanceMode() == PerformanceMode::LowLatency ? 16 : 0) | (in->getSharingMode() == SharingMode::Exclusive ? 32 : 0));
+      inBurst.store(in->getFramesPerBurst());
+    }
   }
-  std::atomic<int> outXruns{0}, outBufFrames{0}, mmap{0};
+  std::atomic<int> outXruns{0}, outBufFrames{0}, mmap{0}, path{0}, inBurst{0};
   std::atomic<long> fifoUnder{0};
   std::atomic<float> fifoMs{0};
 
@@ -212,13 +220,14 @@ JNIEXPORT void JNICALL Java_com_canlitune_app_NativeAudio_nSetParams(JNIEnv* env
 }
 JNIEXPORT void JNICALL Java_com_canlitune_app_NativeAudio_nMeasure(JNIEnv*, jclass) { gDuplex()->bridge.requestMeasure(); }
 
-// 26 floats (21..25: beatPosSec, beatLenSec, beatPlaying, recSeconds(-1 = off), recDropped);
+// 28 floats (26: path bits: 1 out MMAP, 2 out low latency, 4 out exclusive, 8/16/32 the same for the mic; 27: mic burst;
+// 21..25: beatPosSec, beatLenSec, beatPlaying, recSeconds(-1 = off), recDropped;
 // first 21: 12 engine telemetry + sampleRate, framesPerBurst, outLatencyMs, inLatencyMs,
-// outXruns, outBufferFrames, mmap(0/1), micFifoUnderflows, micFifoMs
+// outXruns, outBufferFrames, mmap(0/1), micFifoUnderflows, micFifoMs)
 JNIEXPORT jfloatArray JNICALL Java_com_canlitune_app_NativeAudio_nTelemetry(JNIEnv* env, jclass) {
   Duplex* d = gDuplex();
   d->refreshLatency();
-  float t[26];
+  float t[28];
   d->bridge.readTelemetry(t);
   t[12] = d->bridge.sr.load(); t[13] = d->bridge.framesPerBurst.load();
   t[14] = d->bridge.outLatencyMs.load(); t[15] = d->bridge.inLatencyMs.load();
@@ -226,8 +235,9 @@ JNIEXPORT jfloatArray JNICALL Java_com_canlitune_app_NativeAudio_nTelemetry(JNIE
   t[19] = (float)d->fifoUnder.load(); t[20] = d->fifoMs.load();
   t[21] = d->beat.posSec.load(); t[22] = d->beat.lenSec.load(); t[23] = d->beat.playing.load() ? 1.f : 0.f;
   t[24] = d->rec.active.load() ? (float)((double)d->rec.frames.load() / d->rec.sr) : -1.f; t[25] = (float)d->rec.dropped.load();
-  jfloatArray a = env->NewFloatArray(26);
-  env->SetFloatArrayRegion(a, 0, 26, t);
+  t[26] = (float)d->path.load(); t[27] = (float)d->inBurst.load();
+  jfloatArray a = env->NewFloatArray(28);
+  env->SetFloatArrayRegion(a, 0, 28, t);
   return a;
 }
 

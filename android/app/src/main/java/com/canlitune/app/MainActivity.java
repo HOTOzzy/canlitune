@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private volatile int outDeviceId = 0;
     private volatile int lastSampleRate = 48000;
-    private volatile boolean speakerMode = false;   // the UI's "Hoparlör modu": loudspeaker profile with echo cancelling
+    private volatile boolean systemAec = false;     // speaker mode + the UI's "Sistem yankı engelleme": slow voice-call streams with the platform's canceller
     private volatile boolean autoSpeaker = true;    // switch profiles by itself when headphones come and go
 
     /** Headphones or other outputs plugged in / pulled out: tell the UI, which owns the speaker-mode setting. */
@@ -209,12 +209,13 @@ public class MainActivity extends Activity {
 
     /**
      * Starts (or restarts in place, a running take goes on) the engine with the profile for the current mode.
-     * Loudspeaker mode on the phone's own speaker uses Android's voice-call path. External speakers (Bluetooth, AUX, HDMI)
-     * cannot be reached that way, so they stay on the media path and only the microphone side is echo-cancelled.
+     * Default everywhere, loudspeaker included: the low-latency media streams; feedback is handled in the DSP core.
+     * With the system canceller, the phone's own speaker uses Android's voice-call path. External speakers (Bluetooth,
+     * AUX, HDMI) cannot be reached that way, so they stay on the media path and only the microphone side is cancelled.
      */
     private synchronized String startEngine() {
         AudioDeviceInfo out = currentOutput();
-        boolean aec = speakerMode, own = currentRoute().equals("speaker");
+        boolean aec = systemAec, own = currentRoute().equals("speaker");
         int outId = aec ? (own || out == null ? 0 : out.getId()) : outDeviceId;
         if (aec && own) AudioProfile.enterSpeakerCall(this); else AudioProfile.leave(this);
         String r = NativeAudio.nStart(Build.VERSION.SDK_INT, builtInMicId(), outId, aec);
@@ -295,7 +296,7 @@ public class MainActivity extends Activity {
 
         /** Takes effect at the next start(); calling start() while running switches the profile in place. */
         @JavascriptInterface
-        public void setSpeakerMode(boolean on) { speakerMode = on; }
+        public void setSystemAec(boolean on) { systemAec = on; }
 
         @JavascriptInterface
         public void setAutoSpeaker(boolean on) { autoSpeaker = on; }

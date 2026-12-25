@@ -274,7 +274,8 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
     <div id="spkLive"></div>
     <p id="spkTx"></p>
     <div id="spkAuto" class="nat hide"></div>
-    <p class="small" style="margin:10px 0 0">Kulaksız dinlerken aç: yankı engelleme (AEC) ve uğultu filtresi çalışır; reverb, delay ve makeup sınırlanır, gecikme biraz artar. En temiz kulaksız kayıt için Hızlı ayar'dan <b>Monitör</b>'ü kapat: sesin hoparlöre gitmez, autotune'lu kayıt sürer.</p>
+    <div id="spkAec" class="nat hide"></div>
+    <p class="small" style="margin:10px 0 0">Kulaksız dinlerken aç: uğultu filtresi çalışır; reverb, delay ve makeup sınırlanır. <span class="nat hide">Uğultu yine de sürerse sistem yankı engellemeyi dene; sesin belirgin geç gelir. </span>En temiz kulaksız kayıt için Hızlı ayar'dan <b>Monitör</b>'ü kapat: sesin hoparlöre gitmez, autotune'lu kayıt sürer.</p>
   </div>
   <div class="lvl"><div class="chead"><span class="lbl">Giriş</span><span id="mInTx">–∞</span></div><div class="segs" id="mIn"></div></div>
   <div class="lvl"><div class="chead"><span class="lbl">Çıkış</span><span id="mOutTx">–∞</span></div><div class="segs" id="mOut"></div></div>
@@ -329,6 +330,8 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
       <span class="nat hide">Kopma (xrun) çıkış / mikrofon</span><span class="nat hide" id="lXr">–</span>
       <span class="nat hide">Dinleme cihazı</span><span class="nat hide" id="lRoute">–</span>
       <span>Ses profili</span><span id="lProf">–</span>
+      <span class="nat hide">Hızlı yol (çıkış / mikrofon)</span><span class="nat hide" id="lPath">–</span>
+      <span class="nat hide">Çıkış + mikrofon + tampon</span><span class="nat hide" id="lParts">–</span>
     </div>
     <div class="msg" id="btWarn"></div>
     <button style="margin-top:12px;width:100%" id="bMeasure">Gerçek gecikmeyi ölç (hoparlör → mikrofon)</button>
@@ -501,7 +504,7 @@ function nativeParams() {
 }
 const Native = NATIVE === 'android' ? {
   name: 'yerel motor (Oboe)',
-  start: () => { try { window.CanliNative.setSpeakerMode(!!S.speaker); return Promise.resolve(JSON.parse(window.CanliNative.start())); } catch (e) { return Promise.resolve({ ok:false, err:String(e) }); } },
+  start: () => { try { window.CanliNative.setSystemAec(profile()); return Promise.resolve(JSON.parse(window.CanliNative.start())); } catch (e) { return Promise.resolve({ ok:false, err:String(e) }); } },
   stop: () => { try { window.CanliNative.stop(); } catch (e) {} },
   params: p => window.CanliNative.setParams(JSON.stringify(p)),
   measure: () => window.CanliNative.measure(),
@@ -664,7 +667,7 @@ async function startMic() {
   await stop();
   msg('');
   if (NATIVE === 'android') setRoute(window.CanliNative.route());   // hoparlör mü kulaklık mı: profil buna göre
-  spkApplied = !!S.speaker;
+  spkApplied = profile();
   if (Native) {
     const r = await Native.start();
     if (!r.ok) {
@@ -735,6 +738,9 @@ document.addEventListener('visibilitychange', async () => { if (!document.hidden
 // S.speaker is the setting. It is changed by the user (Canlı / Karaoke checkbox) or, on phones, by the output route.
 let spkAuto = true, spkManual = '', spkPrev = false, routeSay = null, autoSet = false, spkApplied = false, aecOn = false, measSpk = false, reconfP = Promise.resolve();
 try { spkAuto = localStorage.getItem('canlitune.autospk') !== '0'; } catch (e) {}
+// On Android the platform's canceller means slow voice-call streams, so it is opt-in there; the browser's and the iPhone's come with speaker mode.
+let sysAec = false; try { sysAec = localStorage.getItem('canlitune.sysaec') === '1'; } catch (e) {}
+const profile = () => !!S.speaker && (NATIVE !== 'android' || sysAec);   // true = streams with echo cancelling
 const isLoud = r => r === 'speaker' || r === 'hdmi';
 function setSpeaker(on) { autoSet = true; setVal('speaker', on); autoSet = false; }
 function measEnd() { measuring = false; if (measSpk) { measSpk = false; setSpeaker(true); } }
@@ -745,20 +751,21 @@ function spkText(st) {   // st: engine feedback state (1 = speaker cut now, 2 = 
   else if (!running) tx = 'Açık. Mikrofon başlayınca devreye girer.';
   else if (st === 1) { tx = 'Uğultu yakalandı, hoparlör bir an kısıldı.'; k = 'warn'; }
   else if (st === 2) { tx = 'Uğultu bastırılıyor.'; k = 'on'; }
+  else if (!profile()) { tx = 'Açık. Uğultu filtresi çalışıyor, düşük gecikmeli mod.'; k = 'on'; }
   else { tx = aecOn ? 'Açık. Yankı engelleme ve uğultu filtresi çalışıyor.' : 'Açık. Bu cihaz yankı engelleme vermedi, yalnız uğultu filtresi çalışıyor.'; k = aecOn ? 'on' : 'warn'; }
   if (el.textContent !== tx) el.textContent = tx; if (el.className !== k) el.className = k;
-  $('#lProf').textContent = !running ? '–' : !spkApplied ? 'Kulaklık (düşük gecikme)' : aecOn ? 'Hoparlör (AEC açık)' : 'Hoparlör (AEC yok)';
+  $('#lProf').textContent = !running ? '–' : !spkApplied ? (S.speaker ? 'Hoparlör (düşük gecikme)' : 'Kulaklık (düşük gecikme)') : aecOn ? 'Hoparlör (AEC açık)' : 'Hoparlör (AEC yok)';
 }
 function onSpeaker() {   // runs on every change of S.speaker, whoever made it
   if (!autoSet && !!S.speaker !== spkPrev) { spkManual = route || '-'; if (routeSay) { routeSay(''); routeSay = null; } }   // the user decided for this output: leave it alone
   spkPrev = !!S.speaker;
   spkText();
-  if (running && !!S.speaker !== spkApplied) reconfP = reconfP.then(reconfigure);
+  if (running && profile() !== spkApplied) reconfP = reconfP.then(reconfigure);
 }
-// Bring the running audio path in line with S.speaker without ending the session (or a take that is being recorded).
+// Bring the running audio path in line with profile() without ending the session (or a take that is being recorded).
 async function reconfigure() {
-  if (!running || !!S.speaker === spkApplied) return;
-  spkApplied = !!S.speaker;
+  if (!running || profile() === spkApplied) return;
+  spkApplied = profile();
   if (nativeActive) {
     if (NATIVE === 'ios') { Native.params(nativeParams()); return; }   // the iOS engine rebuilds itself
     const r = await Native.start();
@@ -782,13 +789,13 @@ function setRoute(r) {
   const loud = isLoud(r), say = $('#t-kar').classList.contains('act') ? kmsg : msg; if (!first) routeSay = say;
   if (spkAuto && !spkManual && !measuring && !!S.speaker !== loud) {
     setSpeaker(loud);
-    if (!first) say(loud ? 'Ses artık hoparlörden çıkıyor: Hoparlör modu açıldı (yankı engelleme + uğultu önleme).'
+    if (!first) say(loud ? 'Ses artık hoparlörden çıkıyor: Hoparlör modu açıldı (uğultu önleme).'
       : r === 'bluetooth' ? 'Bluetooth bağlandı: Hoparlör modu kapandı. Bağlanan bir hoparlör ya da soundbar ise modu tekrar aç.'
-      : 'Kulaklık takıldı: Hoparlör modu kapandı, düşük gecikmeli moda dönüldü.', 'ok');
+      : 'Kulaklık takıldı: Hoparlör modu kapandı.', 'ok');
   } else if (loud && !S.speaker && !first && !measuring) say('Ses hoparlörden çıkıyor ve Hoparlör modu kapalı: uğultu yapabilir.', 'err');
   spkText();
 }
-window.__canliRoute = r => { setRoute(r); if (nativeActive && !!S.speaker === spkApplied) Native.params(nativeParams()); };   // the app mutes the monitor on unplug; this restores the user's setting
+window.__canliRoute = r => { setRoute(r); if (nativeActive && profile() === spkApplied) Native.params(nativeParams()); };   // the app mutes the monitor on unplug; this restores the user's setting
 
 /* ---------- telemetry UI ---------- */
 const H = 300, hIn = new Float32Array(H).fill(-1), hTg = new Float32Array(H).fill(-1); let hI = 0;
@@ -835,6 +842,11 @@ function frame() {
   if (nativeActive && t.length > 20) {
     $('#lFifo').textContent = fifoMs.toFixed(1) + ' ms';
     $('#lBuf').textContent = `${t[17]} örnek / ${t[18] ? 'evet' : 'hayır'}`;
+    if (t.length > 27) {   // which path the system gave: MMAP > low latency mixer > slow
+      const w = b => b & 1 ? 'MMAP' : b & 2 ? 'evet' : 'HAYIR';
+      $('#lPath').textContent = `${w(t[26])} ${t[13]} / ${w(t[26] >> 3)} ${t[27]}`;
+      $('#lParts').textContent = `${out.toFixed(0)} + ${inLat.toFixed(0)} + ${fifoMs.toFixed(0)} ms`;
+    }
     $('#lXr').textContent = `${t[16]} / ${t[19]}`;
     if (now0 - routeAt > 1000) { routeAt = now0; setRoute(window.CanliNative.route());
       $('#lRoute').textContent = { bluetooth:'Bluetooth', wired:'Kablolu kulaklık', usb:'USB', speaker:'Hoparlör', hdmi:'HDMI' }[route] || route;
@@ -1197,13 +1209,17 @@ document.addEventListener('click', async e => {
 renderRecs();
 
 // --- output device + speaker mode ---
-$('#spkCtl').appendChild(check('speaker', 'Hoparlör modu (AEC + Uğultu Önleme)'));
+$('#spkCtl').appendChild(check('speaker', 'Hoparlör modu (uğultu önleme)'));
 $('#spkLive').appendChild(check('speaker', 'Hoparlör modu'));
 { const w = document.createElement('div'); w.className = 'ctl';
   w.innerHTML = '<label style="align-items:center"><span>Kulaklık çıkınca kendisi açılsın</span><input type="checkbox" style="width:24px;height:24px"></label>';
   const c = w.querySelector('input'); c.checked = spkAuto; $('#spkAuto').appendChild(w);
   const tell = () => { if (NATIVE === 'android') window.CanliNative.setAutoSpeaker(spkAuto); };
   c.addEventListener('change', () => { spkAuto = c.checked; try { localStorage.setItem('canlitune.autospk', spkAuto ? '1' : '0'); } catch (e) {} tell(); }); tell(); }
+{ const w = document.createElement('div'); w.className = 'ctl';
+  w.innerHTML = '<label style="align-items:center"><span>Sistem yankı engelleme (gecikme çok artar)</span><input type="checkbox" style="width:24px;height:24px"></label>';
+  const c = w.querySelector('input'); c.checked = sysAec; $('#spkAec').appendChild(w);
+  c.addEventListener('change', () => { sysAec = c.checked; try { localStorage.setItem('canlitune.sysaec', sysAec ? '1' : '0'); } catch (e) {} onSpeaker(); }); }
 bind('speaker', null, onSpeaker);
 if (NATIVE === 'android') setRoute(window.CanliNative.route());
 const KIND_TR = { bluetooth: 'Bluetooth', wired: 'Kablolu', usb: 'USB', hdmi: 'HDMI', speaker: 'Telefon hoparlörü' };

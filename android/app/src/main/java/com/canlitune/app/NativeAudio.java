@@ -5,7 +5,7 @@ final class NativeAudio {
     static { System.loadLibrary("canlitune"); }
     private NativeAudio() {}
 
-    /** useAec: loudspeaker profile (shared streams, VoiceCommunication mic → system echo canceller); false = headphone profile. */
+    /** useAec: system echo canceller (shared streams, VoiceCommunication mic; slow); false = low-latency streams. */
     static native String nStart(int sdkInt, int micDeviceId, int outDeviceId, boolean useAec);
     static native void nStop();
     static native void nSetParams(String[] keys, double[] values);

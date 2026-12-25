@@ -44,7 +44,7 @@ En iyisi kablolu kulaklık. Kulaksız kullanım için **Hoparlör modu** var (Ca
 
 | Katman | Kulaklık | Hoparlör modu |
 |---|---|---|
-| Android | exclusive, VoicePerformance mikrofon | shared, VoiceCommunication mikrofon + AcousticEchoCanceler; telefonun kendi hoparlöründe `MODE_IN_COMMUNICATION` |
+| Android | exclusive, VoicePerformance mikrofon | aynı düşük gecikmeli akışlar. İsteğe bağlı “Sistem yankı engelleme”: shared, VoiceCommunication mikrofon + AcousticEchoCanceler, `MODE_IN_COMMUNICATION` (AAudio'nun hızlı MMAP yolunu kapatır, gecikme çok artar) |
 | iPhone | RemoteIO, Measurement | VoiceProcessingIO, VoiceChat |
 | Web | `echoCancellation: false` | `echoCancellation: true` |
 | DSP | değişmedi (eski sürümle bayt bayt aynı çıktı) | uğultu avcısı (kısa kısma → kanıt → çentik / monitör −2 dB), kısa gate, kazanç sınırları |

@@ -2,6 +2,7 @@
 // and compares the old strategy (drop excess / zero-fill shortage) with DriftFifo.
 // Metric: clicks = samples where the 2nd difference of a 440 Hz sine exceeds what a
 // clean 440 Hz sine can produce (plus margin).
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -52,8 +53,31 @@ static Result run(bool fifo, double drift, int inBurst, int outBase, int outJitt
   double m = rc ? rs / rc : 0; return {clicks, fifo ? df.underflows : 0, maxFill * 1000 / fs, m, rc ? std::sqrt(std::max(0.0, rss / rc - m * m)) : 0, minFill * 1000 / fs};
 }
 
+// The output stops for `stallMs` (route switch, busy phone) while the mic keeps recording. The surplus must not stay
+// in the FIFO as extra monitoring delay. Reports the delay added 1.5 s after the stall and the clicks made removing it.
+struct Stall { double before, after; int clicks; long under; };
+static Stall stall(double stallMs, int inB, int outB) {
+  const double fs = 48000; DriftFifo df; df.reset(std::max(128, inB), fs);
+  std::vector<float> blk((size_t)outB), mic((size_t)inB); double ph = 0, micClock = 0, t = 0, before = 1e18, after = 1e18; bool done = false;
+  double p1 = 0, p2 = 0; int clicks = 0; const double maxD2 = std::pow(2 * M_PI * 440 / fs, 2) * 0.5 * 1.3 + 1e-4;
+  while (t < 10 * fs) {
+    if (!done && t >= 5 * fs) { t += stallMs * fs / 1000; done = true; } else t += outB;
+    while (micClock + inB <= t) { for (auto& v : mic) { ph += 2 * M_PI * 440 / fs; v = (float)(0.5 * std::sin(ph)); } df.push(mic.data(), inB); micClock += inB; }
+    df.pull(blk.data(), outB);
+    if (t > 4 * fs && !done) before = std::min(before, df.fill());
+    if (t > 6.5 * fs + stallMs * fs / 1000 && t < 8 * fs) after = std::min(after, df.fill());
+    for (float y : blk) { if (t > fs && std::fabs(y - 2 * p1 + p2) > maxD2) clicks++; p2 = p1; p1 = y; }
+  }
+  return {before * 1000 / fs, after * 1000 / fs, clicks, df.underflows};
+}
+
 int main() {
   int fails = 0;
+  for (auto c : {std::array<double, 3>{40, 96, 192}, {150, 96, 192}, {150, 960, 960}, {300, 960, 960}}) {
+    Stall r = stall(c[0], (int)c[1], (int)c[2]); bool ok = r.after - r.before < 5 && r.clicks == 0 && r.under == 0;
+    std::printf("%s  output stalls %3.0f ms (bursts %.0f/%.0f): %.1f ms in the FIFO before, %.1f ms afterwards, %d clicks\n", ok ? "PASS" : "FAIL", c[0], c[1], c[2], r.before, r.after, r.clicks);
+    if (!ok) fails++;
+  }
   struct Case { const char* name; double drift; int inB, outB, outJ; } cases[] = {
       {"same clock, low-latency path (burst 96/192)", 0.0, 96, 192, 0},
       {"Bluetooth: mic +300 ppm, out 1024 jittery", 300e-6, 192, 960, 128},
