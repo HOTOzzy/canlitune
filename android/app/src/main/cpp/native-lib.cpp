@@ -4,6 +4,11 @@
 // whose ratio tracks the real mic/output clock ratio (DriftFifo). Mic and headphones
 // on different clocks (Bluetooth, USB) therefore never cause dropped or zero-filled
 // frames — previously the source of periodic clicks/crackle.
+//
+// Two stream profiles (chosen by the Java side, see MainActivity.Bridge.start):
+// - headphones (useAec = false): exclusive, low latency, VoicePerformance mic: no system processing at all
+// - loudspeaker (useAec = true): shared, VoiceCommunication mic with an audio session, so the platform's echo
+//   canceller runs on the capture path. Costs latency, which matters less than feedback on a loudspeaker.
 #include <jni.h>
 #include <android/log.h>
 #include <cstring>  // Oboe 1.9 FullDuplexStream.h uses memset without including it
@@ -30,16 +35,18 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
   std::atomic<int> recMode{0};  // 0 = voice + beat (karaoke take), 1 = tuned voice only, 2 = raw mic (no tuning)
   int sampleRate() const { return sr; }
 
-  std::string start(int sdkInt, int micId, int outId) {
+  std::string start(int sdkInt, int micId, int outId, bool useAec) {
     std::lock_guard<std::mutex> lk(mtx);
-    sdk = sdkInt; micDevice = micId; outDevice = outId;
+    sdk = sdkInt; micDevice = micId; outDevice = outId; aec = useAec;
     closeLocked();
     Result r = openLocked();
     if (r != Result::OK) { closeLocked(); return err(convertToText(r)); }
-    char buf[256];
-    std::snprintf(buf, sizeof buf, "{\"ok\":true,\"sr\":%d,\"burst\":%d,\"api\":\"%s\",\"exclusive\":%s}", sr, burst,
+    char buf[320];
+    // session: lets the Java side attach and verify AcousticEchoCanceler (-1 = none)
+    std::snprintf(buf, sizeof buf, "{\"ok\":true,\"sr\":%d,\"burst\":%d,\"api\":\"%s\",\"exclusive\":%s,\"aec\":%s,\"session\":%d}", sr, burst,
                   out->getAudioApi() == AudioApi::AAudio ? "AAudio" : "OpenSL ES",
-                  out->getSharingMode() == SharingMode::Exclusive ? "true" : "false");
+                  out->getSharingMode() == SharingMode::Exclusive ? "true" : "false", aec ? "true" : "false",
+                  aec ? (int)in->getSessionId() : -1);
     LOGI("started %s", buf);
     return buf;
   }
@@ -84,9 +91,12 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
       if (rm == 0) { for (int i = 0; i < n; i++) { rL[i] += L[i]; rR[i] += R[i]; } rec.push(rL.data(), rR.data(), n); }
       else if (rm == 1) rec.push(L.data(), R.data(), n);
       else rec.push(inBuf.data(), inBuf.data(), n);
+      // loudspeaker/headphones: the live vocal goes through the monitor gain (mute, feedback cut; exactly 1 otherwise),
+      // the beat does not. The recording above was taken before it.
       for (int i = 0; i < n; i++) {
-        o[2 * (done + i)] = canlitune::softClip(L[i] + bL[i]);
-        o[2 * (done + i) + 1] = canlitune::softClip(R[i] + bR[i]);
+        const float g = bridge.monitorGain();
+        o[2 * (done + i)] = canlitune::softClip(L[i] * g + bL[i]);
+        o[2 * (done + i) + 1] = canlitune::softClip(R[i] * g + bR[i]);
       }
       done += n;
     }
@@ -96,10 +106,11 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
   }
 
   // Device change (headphones plugged/unplugged, Bluetooth, ...): reopen on Oboe's error thread.
-  void onErrorAfterClose(AudioStream*, Result error) override {
+  void onErrorAfterClose(AudioStream* failed, Result error) override {
     LOGE("stream error %s, restarting", convertToText(error));
     std::lock_guard<std::mutex> lk(mtx);
     if (!wantRunning) return;
+    if (out && failed != out.get()) return;  // start() already replaced it (e.g. with the other profile)
     closeLocked();
     if (openLocked() != Result::OK) LOGE("restart failed");
   }
@@ -115,6 +126,14 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
         ->setDataCallback(this)
         ->setErrorCallback(this);
     if (outDevice > 0) ob.setDeviceId(outDevice);  // user-chosen speaker / soundbar / headphones
+    if (aec) {
+      ob.setSharingMode(SharingMode::Shared);
+      // Voice-call routing only reaches the phone's own speaker (the Java side puts AudioManager into communication
+      // mode for it). An external speaker is addressed by its device id and stays on the media path: A2DP, HDMI and
+      // AUX devices are not reachable as a voice-call output.
+      if (outDevice <= 0) ob.setUsage(Usage::VoiceCommunication)->setContentType(ContentType::Speech);
+    }
+    if (rec.active.load()) ob.setSampleRate(rec.sr)->setSampleRateConversionQuality(SampleRateConversionQuality::Medium);  // a take is running: its file has a fixed rate
     Result r = ob.openStream(out);
     if (r != Result::OK) return r;
     sr = out->getSampleRate();
@@ -131,6 +150,7 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
         ->setSampleRateConversionQuality(SampleRateConversionQuality::Medium)
         // VoicePerformance (API 29+) = low-latency, no AGC/NS/AEC; Unprocessed (API 24+) otherwise
         ->setInputPreset(sdk >= 29 ? InputPreset::VoicePerformance : InputPreset::Unprocessed);
+    if (aec) ib.setSharingMode(SharingMode::Shared)->setInputPreset(InputPreset::VoiceCommunication)->setSessionId(SessionId::Allocate);
     // always the phone's own mic: a Bluetooth headset mic would be narrow-band (8-16 kHz SCO) and laggy
     if (micDevice > 0) ib.setDeviceId(micDevice);
     r = ib.openStream(in);
@@ -164,6 +184,7 @@ class Duplex : public AudioStreamDataCallback, public AudioStreamErrorCallback {
   canlitune::DriftFifo fifo;
   std::unique_ptr<LatencyTuner> tuner;
   int sr = 48000, burst = 192, chunk = 4096, sdk = 24, micDevice = 0, outDevice = 0;
+  bool aec = false;
   std::atomic<bool> wantRunning{false};
 };
 
@@ -171,8 +192,8 @@ static Duplex* gDuplex() { static Duplex d; return &d; }
 
 extern "C" {
 
-JNIEXPORT jstring JNICALL Java_com_canlitune_app_NativeAudio_nStart(JNIEnv* env, jclass, jint sdk, jint micId, jint outId) {
-  return env->NewStringUTF(gDuplex()->start(sdk, micId, outId).c_str());
+JNIEXPORT jstring JNICALL Java_com_canlitune_app_NativeAudio_nStart(JNIEnv* env, jclass, jint sdk, jint micId, jint outId, jboolean useAec) {
+  return env->NewStringUTF(gDuplex()->start(sdk, micId, outId, useAec == JNI_TRUE).c_str());
 }
 JNIEXPORT void JNICALL Java_com_canlitune_app_NativeAudio_nStop(JNIEnv*, jclass) { gDuplex()->stop(); }
 

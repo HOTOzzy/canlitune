@@ -54,6 +54,10 @@ class NativeBridge {
     }
   }
 
+  // Audio thread, once per output frame after render(): gain of the live vocal on its way to the loudspeaker
+  // (monitor mute, feedback cut). Take the recording before applying it.
+  inline float monitorGain() { return engine ? (float)engine->monStep() : 0.f; }
+
   std::atomic<float> sr{0}, outLatencyMs{0}, inLatencyMs{0}, framesPerBurst{0}, xruns{0};
 
  private:

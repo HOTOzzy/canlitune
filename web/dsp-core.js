@@ -6,13 +6,14 @@
  * constructor; setParams() runs between render quanta (port message), not in process().
  *
  * Pipeline per sample:
- *   in -> input gain -> HPF -> noise gate -> ring buffer
+ *   in -> input gain -> HPF -> [speaker mode: feedback hunter = adaptive notches] -> noise gate -> ring buffer
  *      -> (LPF x2, decimate) -> YIN F0 (every HOP samples) + full-rate refinement
  *      -> scale quantizer (key/scale mask, hysteresis, Flex-Tune, Humanize, Retune)
  *      -> pitch shifter: mode 0 = period-synchronous splice (lowest latency, formants follow pitch)
  *                        mode 1 = TD-PSOLA (formant preserving, independent formant shift)
  *      -> 2nd voice (double / octave / harmony) -> dry/wet
- *      -> compressor -> saturation -> delay -> stereo reverb -> limiter / howl guard -> out
+ *      -> compressor -> saturation -> delay -> stereo reverb -> limiter / howl guard -> out (recorded)
+ *      -> monitor gain (monStep, applied by the host after the recording tap) -> loudspeaker
  */
 
 const TWO_PI = 2 * Math.PI;
@@ -22,6 +23,7 @@ class Biquad {
   _set(b0, b1, b2, a0, a1, a2) { this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0; this.a1 = a1 / a0; this.a2 = a2 / a0; }
   hp(fc, fs, q) { const w = TWO_PI * fc / fs, c = Math.cos(w), al = Math.sin(w) / (2 * q); this._set((1 + c) / 2, -(1 + c), (1 + c) / 2, 1 + al, -2 * c, 1 - al); }
   lp(fc, fs, q) { const w = TWO_PI * fc / fs, c = Math.cos(w), al = Math.sin(w) / (2 * q); this._set((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + al, -2 * c, 1 - al); }
+  notch(fc, fs, q) { const w = TWO_PI * fc / fs, c = Math.cos(w), al = Math.sin(w) / (2 * q); this._set(1, -2 * c, 1, 1 + al, -2 * c, 1 - al); }
   peak(fc, fs, q, dB) { const A = Math.pow(10, dB / 40), w = TWO_PI * fc / fs, c = Math.cos(w), al = Math.sin(w) / (2 * q); this._set(1 + al * A, -2 * c, 1 - al * A, 1 + al / A, -2 * c, 1 - al / A); }
   shelf(fc, fs, dB, high) { const A = Math.pow(10, dB / 40), w = TWO_PI * fc / fs, c = Math.cos(w), k = 2 * Math.sqrt(A) * Math.sin(w) / 2 * Math.SQRT2, g = high ? -1 : 1;
     this._set(A * ((A + 1) - g * (A - 1) * c + k), g * 2 * A * ((A - 1) - g * (A + 1) * c), A * ((A + 1) - g * (A - 1) * c - k), (A + 1) + g * (A - 1) * c + k, -2 * g * ((A - 1) + g * (A + 1) * c), (A + 1) + g * (A - 1) * c - k); }
@@ -135,6 +137,156 @@ class Allpass {
   }
 }
 
+/* Speaker mode only: finds acoustic feedback, proves it, and removes it.
+ * Every ~10.7 ms a 1024-point spectrum of the (decimated, un-notched) mic signal is judged:
+ *  - a line without partials that stays within a few cents and does not decay for FB_FRAMES spectra (~85 ms), or
+ *  - an unbroken sound that keeps looking like a howl. (With pitch correction inside the loop a howl does not stay on
+ *    one frequency: the tuner keeps pushing it and it wanders over a room mode, so a steadiness test alone misses it.)
+ * is only a suspect: a held /u/ or a whistle looks the same. So the loudspeaker (not the recording) is cut for a moment.
+ * Feedback dies at the mic within one round trip, a singer does not. Not proven: speaker back at once, and from then on
+ * it takes twice (up to 4x) as much evidence to interrupt again. Proven: a steady howl gets a narrow notch, a wandering
+ * one lowers the monitor by 2 dB, until the loop is stable; the level creeps back up later. Notches are held for a few
+ * seconds, then faded out; if the same frequency rings again the hold time doubles. A notched line that is loud at the
+ * mic all the same cannot be feedback (it was a note that happened to end during the proof): its notch goes at once. */
+const FB_N = 1024, FB_SLOTS = 4, FB_Q = 14, FB_FRAMES = 8, FB_CUT = 0.35, FB_ANY = 0.15, FB_PROOF = 0.35, FB_TRIM_MIN = -12;
+const FB_REL = [1 / 2, 3 / 2, 2, 3, 1 / 3, 2 / 3, 4 / 3, 3 / 4, 5 / 4, 4 / 5, 6 / 5]; // where partials of a sung note would sit
+class FeedbackHunter {
+  constructor(fs) {
+    this.fs = fs;
+    this.dec = Math.max(1, Math.round(fs / 24000)); this.hfs = fs / this.dec;
+    this.l1 = new Biquad(); this.l2 = new Biquad();
+    this.l1.lp(0.38 * this.hfs, fs, 0.54); this.l2.lp(0.38 * this.hfs, fs, 1.31);
+    this.x = new Float64Array(FB_N); this.win = new Float64Array(FB_N); this.rev = new Int32Array(FB_N);
+    this.tc = new Float64Array(FB_N / 2); this.ts = new Float64Array(FB_N / 2);
+    for (let i = 0; i < FB_N; i++) { this.win[i] = 0.5 - 0.5 * Math.cos(TWO_PI * i / FB_N); let r = 0; for (let b = 0; b < 10; b++) if (i & (1 << b)) r |= 1 << (9 - b); this.rev[i] = r; }
+    for (let i = 0; i < FB_N / 2; i++) { this.tc[i] = Math.cos(TWO_PI * i / FB_N); this.ts[i] = -Math.sin(TWO_PI * i / FB_N); }
+    this.re = new Float64Array(FB_N); this.im = new Float64Array(FB_N); this.pw = new Float64Array(FB_N / 2 + 1);
+    this.kLo = Math.max(4, Math.ceil(100 * FB_N / this.hfs)); this.kHi = Math.floor(0.36 * FB_N);
+    this.pMin = 0.09375 * FB_N * FB_N * 1.6e-5; // line energy of a tone at -48 dBFS (Hann window)
+    this.atk = 1 - Math.exp(-1 / (fs * 0.004)); this.rel = 1 - Math.exp(-1 / (fs * 0.25));
+    this.bq = []; for (let i = 0; i < FB_SLOTS; i++) this.bq.push(new Biquad());
+    this.f = new Float64Array(FB_SLOTS); this.depth = new Float64Array(FB_SLOTS); this.tgt = new Float64Array(FB_SLOTS);
+    this.hold = new Float64Array(FB_SLOTS); this.hits = new Int32Array(FB_SLOTS); this.born = new Float64Array(FB_SLOTS);
+    this.p0 = new Float64Array(FB_SLOTS); this.seen = new Int32Array(FB_SLOTS); // energy of the howl when locked; spectra in which it is back
+    this.reset();
+  }
+  reset() {
+    this.x.fill(0); this.xi = 0; this.ph = 0; this.l1.z1 = this.l1.z2 = this.l2.z1 = this.l2.z2 = 0;
+    this.f.fill(0); this.depth.fill(0); this.tgt.fill(0); this.hold.fill(0); this.hits.fill(0); this.born.fill(0); this.p0.fill(0); this.seen.fill(0);
+    this.count = 0; this.serial = 0;            // notches in use; lock order
+    this.cF = 0; this.cP = 0; this.cN = 0;      // steady-line candidate
+    this.sus = 0; this.lv = 0; this.hint = false; // suspicion (s), running level; the pitch tracker suspects something too
+    this.cut = 0; this.sure = false;            // to the engine: 1 = cut the speaker, -1 = give it back; strong suspicion?
+    this.kT = -1; this.kF = 0; this.kP = 0; this.kM = 1; this.kS = false; // proof in progress: time, Hz, energy, lowest ratio, steady line?
+    this.rest = 0; this.eF = 0; this.need = 1; this.keep = 1; // after a wrong suspicion: pause (s), level then, evidence factor now / for the next sound
+    this.trimDb = 0; this.trim = 1; this.calm = 0;
+  }
+  run(s) {
+    const d = this.l2.run(this.l1.run(s));
+    if (++this.ph >= this.dec) { this.ph = 0; this.x[this.xi] = d; this.xi = (this.xi + 1) & (FB_N - 1); }
+    for (let i = 0; i < FB_SLOTS; i++) {
+      if (this.tgt[i] === 0 && this.depth[i] === 0) continue;
+      const v = this.bq[i].run(s);
+      this.depth[i] += (this.tgt[i] - this.depth[i]) * (this.tgt[i] > this.depth[i] ? this.atk : this.rel);
+      if (this.tgt[i] === 0 && this.depth[i] < 0.001) this.depth[i] = 0;
+      s += (v - s) * this.depth[i];
+    }
+    return s;
+  }
+  _fft() {
+    const re = this.re, im = this.im, N = FB_N;
+    for (let i = 0; i < N; i++) { const j = this.rev[i]; re[j] = this.x[(this.xi + i) & (N - 1)] * this.win[i]; im[j] = 0; }
+    for (let len = 2; len <= N; len <<= 1) {
+      const h = len >> 1, st = N / len;
+      for (let i = 0; i < N; i += len) for (let j = 0, t = 0; j < h; j++, t += st) {
+        const a = i + j, b = a + h, c = this.tc[t], q = this.ts[t];
+        const vr = re[b] * c - im[b] * q, vi = re[b] * q + im[b] * c;
+        re[b] = re[a] - vr; im[b] = im[a] - vi; re[a] += vr; im[a] += vi;
+      }
+    }
+    for (let k = 0; k <= N / 2; k++) this.pw[k] = re[k] * re[k] + im[k] * im[k];
+  }
+  _near(k0, w) { // energy within +-w bins of a (fractional) bin
+    const c = Math.floor(k0 + 0.5); let e = 0;
+    for (let k = Math.max(1, c - w), z = Math.min(FB_N / 2, c + w); k <= z; k++) e += this.pw[k];
+    return e;
+  }
+  _wide(k) { return Math.max(4, Math.floor(0.08 * k + 0.5)); }
+  scan(dt) {
+    this._fft();
+    const pw = this.pw, b2f = this.hfs / FB_N, half = FB_N / 2;
+    let n = 0;
+    for (let i = 0; i < FB_SLOTS; i++) {
+      if (this.tgt[i] === 0) continue;
+      this.hold[i] -= dt; if (this.hold[i] <= 0) { this.tgt[i] = 0; continue; }
+      // a notched frequency cannot feed back: if it is loud at the mic again, it is a sung note that ended during the proof
+      const c = Math.floor(this.f[i] / b2f + 0.5);
+      if (this.kT < 0 && this._near(c, 2) > 0.3 * this.p0[i]) { if (++this.seen[i] >= 6) { this.tgt[i] = 0; this.f[i] = 0; this.need = this.keep = 4; this.calm = 0; continue; } } else this.seen[i] = 0;
+      n++;
+      for (let k = Math.max(1, c - 3), z = Math.min(half, c + 3); k <= z; k++) pw[k] = 0; // already handled
+    }
+    this.count = n;
+    let E = 0; for (let k = 2; k <= half; k++) E += pw[k];
+    // proof: did the suspect die with the speaker?
+    if (this.kT >= 0) {
+      this.kT += dt;
+      const c = this.kF / b2f, q = this._near(c, this._wide(c)) / this.kP;
+      if (this.kT > 0.05 && q < this.kM) this.kM = q;
+      if (q < 0.1) {                                   // gone: feedback
+        this.kT = -1; this.need = this.keep = Math.max(1, this.keep / 2); this.rest = 0; this.eF = 0; this.calm = 0;
+        this._lock(this.kF, this.kP);
+        if (this.kS) this.cut = -1; else this.trimDb = Math.max(FB_TRIM_MIN, this.trimDb - 2);
+      } else if (this.kT > FB_PROOF) {
+        this.kT = -1; this.cut = -1; this.calm = 0; this.eF = E;
+        if (this.kM < 0.4) { this.trimDb = Math.max(FB_TRIM_MIN, this.trimDb - 2); this.rest = 0.5; } // a voice on top of a loop
+        else { this.rest = 2; this.need = this.keep = Math.min(4, this.keep * 2); }                   // just a voice
+      }
+    }
+    this.calm += dt;
+    if (this.trimDb < 0 && this.calm > 6) { this.calm = 4; this.trimDb = Math.min(0, this.trimDb + 1); }
+    if (this.calm > 60) { this.calm = 0; this.need = this.keep = 1; }
+    this.trim = Math.pow(10, this.trimDb / 20);
+    if (this.rest > 0) this.rest -= dt;
+    if (E < 0.25 * this.eF) { this.rest = 0; this.need = 1; this.eF = 0; } // the singer stopped but something goes on: judge afresh
+    // strongest line and the strongest thing found where partials of a sung note would be
+    let k = this.kLo; for (let j = this.kLo + 1; j <= this.kHi; j++) if (pw[j] > pw[k]) k = j;
+    const wd = this._wide(k), P = this._near(k, wd), line = pw[k] > pw[k - 1] && pw[k] >= pw[k + 1] && P > this.pMin && P > 0.3 * E;
+    let h = 0;
+    if (line) for (let i = 0; i < FB_REL.length; i++) {
+      const q = FB_REL[i] * k;
+      if (Math.abs(q - k) >= wd + 2 && q > 2 && q < half - 2) h = Math.max(h, this._near(q, 1));
+    }
+    const pure = line && h < 0.01 * P;
+    // unbroken sound collects suspicion, the faster the more it looks like a howl; any gap clears it
+    if (E < 0.1 * this.lv || E < this.pMin) { this.sus = 0; this.lv = E; this.need = this.keep; this.eF = 0; }
+    else { this.lv += (E - this.lv) * 0.1; this.sus += dt * (pure && P > 0.6 * E ? 1 : line && h < 0.04 * P ? 0.5 : FB_ANY); }
+    let f = 0;
+    if (pure) {
+      const up = pw[k + 1] > pw[k - 1], a = Math.sqrt((up ? pw[k + 1] : pw[k - 1]) / pw[k]), d = (2 * a - 1) / (a + 1); // exact for a Hann-windowed line
+      f = (k + (up ? d : -d)) * b2f;
+      if (this.cN > 0 && Math.abs(f / this.cF - 1) < 0.0025 && P > 0.75 * this.cP) this.cN++; else { this.cN = 1; this.cF = f; }
+      this.cP = P;
+    } else this.cN = 0;
+    const hint = this.hint; this.hint = false;
+    if (this.kT >= 0 || this.rest > 0) { this.sus = 0; this.cN = 0; return; }
+    const cut = hint || this.sus > FB_CUT * this.need, steady = this.cN >= (cut ? 3 : FB_FRAMES * this.need);
+    if (steady || cut) { this.cut = 1; this.sure = steady || hint || pure; this.kT = 0; this.kS = steady; this.kF = steady ? f : k * b2f; this.kP = P; this.kM = 1; this.sus = 0; this.cN = 0; }
+  }
+  _lock(f, P) {
+    let s = -1;
+    for (let i = 0; i < FB_SLOTS; i++) if (this.f[i] > 0 && Math.abs(f / this.f[i] - 1) < 0.03) s = i;
+    if (s >= 0) { if (this.hits[s] < 3) this.hits[s]++; }
+    else {
+      for (let i = 0; i < FB_SLOTS; i++) if (this.tgt[i] === 0 && (s < 0 || this.born[i] < this.born[s])) s = i;
+      if (s < 0) { s = 0; for (let i = 1; i < FB_SLOTS; i++) if (this.born[i] < this.born[s]) s = i; }
+      this.hits[s] = 0; this.depth[s] = 0;
+    }
+    if (this.depth[s] === 0) { this.bq[s].z1 = 0; this.bq[s].z2 = 0; }
+    this.bq[s].notch(f, this.fs, FB_Q);
+    this.f[s] = f; this.tgt[s] = 1; this.hold[s] = 3 * (1 << this.hits[s]); this.born[s] = ++this.serial; this.p0[s] = P; this.seen[s] = 0; this.count++;
+  }
+}
+
 const DEFAULT_PARAMS = {
   bypass: false,
   inGainDb: 0, hpfHz: 90, gateDb: -55,
@@ -149,8 +301,10 @@ const DEFAULT_PARAMS = {
   dlyMs: 375, dlyFb: 0.25, dlyMix: 0, dlyDamp: 0.4,
   revTime: 1.2, revDamp: 0.5, revPre: 15, revMix: 0,
   bodyDb: 0, presDb: 0, airDb: 0, lpfHz: 20000,
-  outDb: 0, howlGuard: true, speaker: 0,
+  outDb: 0, howlGuard: true, speaker: 0, monMute: 0,
 };
+// Speaker mode: upper limits for everything that adds gain inside the acoustic loop
+const SPK_MAKEUP = 4, SPK_REVMIX = 0.15, SPK_DLYFB = 0.3;
 
 class AutoTuneEngine {
   constructor(fs) {
@@ -202,6 +356,10 @@ class AutoTuneEngine {
     this.limAtk = 1 - Math.exp(-1 / (this.LA / 4)); this.limRel = 1 - Math.exp(-1 / (fs * 0.08));
     this.stabRef = 0; this.stabT = 0;
     this.howlEnv = 0; this.howlT = 0; this.duck = 1; this.duckT = 0; this.howl = false;
+    // speaker mode: feedback hunter + its own guard ballistics; monitor (loudspeaker) gain
+    this.fb = new FeedbackHunter(fs); this.fbPh = 0; this.loop = false;
+    this.dkAt = 1 - Math.exp(-1 / (fs * 0.006)); this.dkRe = 1 - Math.exp(-1 / (fs * 0.12));
+    this.monG = 0; this.monC = 1 - Math.exp(-1 / (fs * 0.005));
     // loopback measurement
     this.meas = { state: 0, t: 0, noise: 0, start: 0, result: -1, tries: 0, r: new Float64Array(5), env: 0 };
     this.measDone = false; this.measMs = -1;
@@ -225,7 +383,11 @@ class AutoTuneEngine {
     this.fmt = Math.pow(2, p.formant / 12);
     this.cAtk = Math.exp(-1 / (fs * Math.max(0.1, p.compAtk) / 1000));
     this.cRel = Math.exp(-1 / (fs * Math.max(5, p.compRel) / 1000));
-    this.cMake = Math.pow(10, p.compMakeup / 20);
+    const loop = !!p.speaker && !p.monMute; // is there an acoustic loop to protect?
+    if (loop !== this.loop) { this.loop = loop; this.duckT = 0; this.duck = 1; this.howl = false; this.fb.reset(); this.fbPh = 0; this.stabT = 0; this.howlT = 0; }
+    this.cMake = Math.pow(10, (loop ? Math.min(SPK_MAKEUP, p.compMakeup) : p.compMakeup) / 20);
+    this.revMixE = loop ? Math.min(SPK_REVMIX, p.revMix) : p.revMix;
+    this.dlyFbE = loop ? Math.min(SPK_DLYFB, p.dlyFb) : p.dlyFb;
     const g = Math.pow(10, p.satDrive / 20); this.satG = g; this.satK = 0.5 / Math.tanh(0.5 * g);
     this.dlyN = Math.max(1, Math.min(this.dly.length - 2, Math.round(p.dlyMs * fs / 1000)));
     this.dlyDampC = Math.min(0.95, Math.max(0, p.dlyDamp));
@@ -304,6 +466,11 @@ class AutoTuneEngine {
 
   control() {
     const p = this.p, dt = this.hop / this.fs;
+    if (this.loop && ++this.fbPh >= 2) {
+      this.fbPh = 0; this.fb.scan(2 * dt);
+      if (this.fb.cut > 0) { this.duckT = this.fs * 0.6; if (this.fb.sure) this.howl = true; } else if (this.fb.cut < 0) this.duckT = 0;
+      this.fb.cut = 0;
+    }
     let f = this.detect();
     // octave-jump guard
     if (f > 0 && this.voiced && this.f0 > 0) {
@@ -340,9 +507,9 @@ class AutoTuneEngine {
       this.corr += (ct - this.corr) * alpha;
       this.semis = this.corr + (p.vibrato / 100) * vib + p.transpose;
       // speaker mode: acoustic feedback is far steadier in pitch than any voice (humans drift > 3 cents)
-      if (p.speaker) {
+      if (this.loop) {
         if (Math.abs(im - this.stabRef) < 0.03) this.stabT += dt; else { this.stabRef = im; this.stabT = 0; }
-        if (this.stabT > 1.2 && this.conf > 0.9) { this.duckT = this.fs * 1.5; this.howl = true; this.stabT = 0; }
+        if (this.stabT > 0.35 * this.fb.need && this.conf > 0.9) { this.fb.hint = true; this.stabT = 0; } // cut + proof at the next scan
       }
     } else {
       this.corr *= Math.exp(-dt / 0.03);
@@ -383,9 +550,19 @@ class AutoTuneEngine {
     return 0;
   }
 
+  // Monitor gain for the loudspeaker path, one step per output sample (5 ms ramp). The host multiplies the live
+  // vocal by it AFTER the recording tap, so a muted monitor still records. The latency test click is never muted.
+  monStep() {
+    const t = this.meas.state ? 1 : this.p.monMute ? 0 : this.loop ? this.fb.trim * this.duck : 1, d = t - this.monG;
+    this.monG = Math.abs(d) < 1e-5 ? t : this.monG + d * this.monC;
+    return this.monG;
+  }
+
   process(inp, outL, outR, len) {
+    const loop = this.loop, holdN = this.fs * (loop ? 0.075 : 0.2), howlN = this.fs * (loop ? 0.15 : 0.6), duckN = this.fs * (loop ? 0.6 : 2);
+    const dkAt = loop ? this.dkAt : 0.01, dkRe = loop ? this.dkRe : 0.0005;
     const p = this.p, fs = this.fs, x = this.x, m = this.mask;
-    const gAt = Math.exp(-1 / (fs * 0.002)), gRe = Math.exp(-1 / (fs * 0.15));
+    const gAt = Math.exp(-1 / (fs * 0.002)), gRe = Math.exp(-1 / (fs * (loop ? 0.06 : 0.15)));
     for (let i = 0; i < len; i++) {
       const raw = inp ? inp[i] : 0;
       this.n++;
@@ -396,10 +573,11 @@ class AutoTuneEngine {
         outL[i] = y; outR[i] = y; continue;
       }
       let s = this.hpf.run(raw * this.inGain);
+      if (loop) s = this.fb.run(s);
       const a = Math.abs(s);
       if (a > this.inPk) this.inPk = a;
       this.gEnv = a > this.gEnv ? a : this.gEnv * 0.9995;
-      if (this.gEnv > this.gateThr * 2) { this.gOpen = true; this.gHold = fs * 0.2; } // 6 dB hysteresis, 200 ms hold
+      if (this.gEnv > this.gateThr * 2) { this.gOpen = true; this.gHold = holdN; } // 6 dB hysteresis, 200 ms hold (speaker mode 75 ms)
       else if (this.gEnv < this.gateThr) { if (this.gHold > 0) this.gHold--; else this.gOpen = false; }
       const gt = this.gOpen ? 1 : 0;
       this.gGain = gt > this.gGain ? gt + (this.gGain - gt) * gAt : gt + (this.gGain - gt) * gRe;
@@ -456,7 +634,7 @@ class AutoTuneEngine {
         let ri = this.dI - this.dlyN; if (ri < 0) ri += L;
         const dv = this.dly[ri];
         this.dLp = dv + (this.dLp - dv) * this.dlyDampC;
-        this.dly[this.dI] = y + this.dLp * p.dlyFb;
+        this.dly[this.dI] = y + this.dLp * this.dlyFbE;
         if (++this.dI >= L) this.dI = 0;
         y += dv * p.dlyMix;
       }
@@ -471,20 +649,20 @@ class AutoTuneEngine {
         let l = 0, r = 0;
         for (let k = 0; k < 4; k++) { l += this.cL[k].run(rin); r += this.cR[k].run(rin); }
         for (let k = 0; k < 2; k++) { l = this.aL[k].run(l); r = this.aR[k].run(r); }
-        yl = y + l * p.revMix; yr = y + r * p.revMix;
+        yl = y + l * this.revMixE; yr = y + r * this.revMixE;
       }
       // howl guard + limiter
       const g = this.outG;
       yl *= g; yr *= g;
       const pk = Math.max(Math.abs(yl), Math.abs(yr));
       if (pk > this.outPk) this.outPk = pk;
-      if (p.howlGuard) {
+      if (p.howlGuard || loop) {
         this.howlEnv += (pk - this.howlEnv) * 0.0005;
-        if (this.howlEnv > 0.6) { if (++this.howlT > fs * 0.6) { this.duckT = fs * 2; this.howl = true; this.howlT = 0; } }
+        if (this.howlEnv > 0.6) { if (++this.howlT > howlN) { this.duckT = duckN; this.howl = true; this.howlT = 0; } }
         else this.howlT = 0;
-        if (this.duckT > 0) { this.duckT--; this.duck += (0.06 - this.duck) * 0.01; }
-        else { this.duck += (1 - this.duck) * 0.0005; this.howl = false; }
-        yl *= this.duck; yr *= this.duck;
+        if (this.duckT > 0) { this.duckT--; this.duck += (0.06 - this.duck) * dkAt; }
+        else { this.duck += (1 - this.duck) * dkRe; this.howl = loop && (this.fb.count > 0 || this.fb.trimDb < 0); }
+        if (!loop) { yl *= this.duck; yr *= this.duck; } // speaker mode: only the loudspeaker is cut (monStep), a recording goes on
       }
       // look-ahead peak limiter: gain reaches its target before the delayed peak arrives
       const mx = Math.max(Math.abs(yl), Math.abs(yr)), lgt = mx > 0.89 ? 0.89 / mx : 1;
@@ -506,10 +684,10 @@ class AutoTuneEngine {
     t[2] = this.voiced ? this.f0 : 0; t[3] = this.conf;
     t[4] = this.voiced ? this.inMidi : -1; t[5] = this.voiced ? this.targetMidi : -1;
     t[6] = this.voiced ? (this.semis - this.p.transpose) * 100 : 0;
-    t[7] = (this.latency + this.LA) * 1000 / this.fs; t[8] = this.gOpen ? 1 : 0; t[9] = this.howl ? 1 : 0;
+    t[7] = (this.latency + this.LA) * 1000 / this.fs; t[8] = this.gOpen ? 1 : 0; t[9] = this.howl ? (this.duckT > 0 ? 1 : 2) : 0; // 1 = speaker cut now, 2 = held by notches / lowered monitor
     t[10] = this.measMs; // latched: -1 none, -2 failed, else ms
     t[11] = this.meas.state;
   }
 }
 
-if (typeof module !== 'undefined') module.exports = { AutoTuneEngine, DEFAULT_PARAMS };
+if (typeof module !== 'undefined') module.exports = { AutoTuneEngine, DEFAULT_PARAMS, Biquad };

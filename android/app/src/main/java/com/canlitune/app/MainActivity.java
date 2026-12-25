@@ -2,9 +2,13 @@ package com.canlitune.app;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
@@ -42,6 +46,28 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCb;
     private volatile int outDeviceId = 0;
     private volatile int lastSampleRate = 48000;
+    private volatile boolean speakerMode = false;   // the UI's "Hoparlör modu": loudspeaker profile with echo cancelling
+    private volatile boolean autoSpeaker = true;    // switch profiles by itself when headphones come and go
+
+    /** Headphones or other outputs plugged in / pulled out: tell the UI, which owns the speaker-mode setting. */
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] d) { routeChanged(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] d) { routeChanged(); }
+    };
+
+    /**
+     * Fires just before the sound jumps from the headphones to the loudspeaker. The live vocal is muted right here; the
+     * UI then restarts the engine with the loudspeaker profile and sends all parameters (including the mute) again.
+     */
+    private final BroadcastReceiver noisy = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (!autoSpeaker) return;
+            NativeAudio.nSetParams(new String[]{"monMute"}, new double[]{1});
+            if (web != null) web.postDelayed(MainActivity.this::routeChanged, 800);   // un-mutes if the route did not change after all
+        }
+    };
+
+    private void routeChanged() { js("window.__canliRoute && window.__canliRoute(" + JSONObject.quote(currentRoute()) + ")"); }
     private File recWav;
     private File saveWav;
     private FileOutputStream saveOut;
@@ -84,6 +110,8 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "CanliNative");
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
+        ((AudioManager) getSystemService(AUDIO_SERVICE)).registerAudioDeviceCallback(devices, null);
+        registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
     }
 
     @Override
@@ -97,8 +125,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ((AudioManager) getSystemService(AUDIO_SERVICE)).unregisterAudioDeviceCallback(devices);
+        unregisterReceiver(noisy);
         NativeAudio.nRecStop();
         NativeAudio.nStop();
+        AudioProfile.leave(this);
         stopKeepAlive();
         AudioService.onStopRequested = null;
         stopPlayer();
@@ -153,6 +184,60 @@ public class MainActivity extends Activity {
         return "";
     }
 
+    /** Device the sound goes to: the user's choice, else what Android prefers (bluetooth > wired/usb/hdmi > speaker). */
+    private AudioDeviceInfo currentOutput() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        AudioDeviceInfo best = null;
+        int rank = 0;
+        for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            String k = kind(d.getType());
+            if (k.isEmpty()) continue;
+            if (outDeviceId != 0) {
+                if (d.getId() == outDeviceId) return d;
+                continue;
+            }
+            int rk = k.equals("bluetooth") ? 3 : k.equals("speaker") ? 1 : 2;
+            if (rk > rank) { rank = rk; best = d; }
+        }
+        return best;
+    }
+
+    private String currentRoute() {
+        AudioDeviceInfo d = currentOutput();
+        return d == null ? "speaker" : kind(d.getType());
+    }
+
+    /**
+     * Starts (or restarts in place, a running take goes on) the engine with the profile for the current mode.
+     * Loudspeaker mode on the phone's own speaker uses Android's voice-call path. External speakers (Bluetooth, AUX, HDMI)
+     * cannot be reached that way, so they stay on the media path and only the microphone side is echo-cancelled.
+     */
+    private synchronized String startEngine() {
+        AudioDeviceInfo out = currentOutput();
+        boolean aec = speakerMode, own = currentRoute().equals("speaker");
+        int outId = aec ? (own || out == null ? 0 : out.getId()) : outDeviceId;
+        if (aec && own) AudioProfile.enterSpeakerCall(this); else AudioProfile.leave(this);
+        String r = NativeAudio.nStart(Build.VERSION.SDK_INT, builtInMicId(), outId, aec);
+        if (aec && !r.contains("\"ok\":true")) {   // device refuses the voice-call streams: DSP protection alone
+            Log.w("CanliTune", "AEC profile failed: " + r);
+            AudioProfile.leave(this);
+            aec = false;
+            r = NativeAudio.nStart(Build.VERSION.SDK_INT, builtInMicId(), outDeviceId, false);
+        }
+        if (!r.contains("\"ok\":true")) { AudioProfile.leave(this); return r; }
+        final boolean call = aec && own;
+        runOnUiThread(() -> setVolumeControlStream(call ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_MUSIC));
+        try {
+            JSONObject o = new JSONObject(r);
+            lastSampleRate = o.optInt("sr", 48000);
+            o.put("aecOn", aec && AudioProfile.attach(o.optInt("session", -1)));   // is the canceller really running?
+            r = o.toString();
+        } catch (Exception e) {
+            Log.e("CanliTune", "start result", e);
+        }
+        return r;
+    }
+
     private File recDir() {
         File base = getExternalFilesDir(null);
         if (base == null) base = getFilesDir();
@@ -192,18 +277,28 @@ public class MainActivity extends Activity {
                         : new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC));
                 return "{\"ok\":false,\"err\":\"perm\"}";
             }
-            String r = NativeAudio.nStart(Build.VERSION.SDK_INT, builtInMicId(), outDeviceId);
+            String r = startEngine();
             if (!r.contains("\"ok\":true") && outDeviceId != 0) {  // chosen device vanished: fall back to the system default
                 outDeviceId = 0;
-                r = NativeAudio.nStart(Build.VERSION.SDK_INT, builtInMicId(), 0);
+                r = startEngine();
             }
-            try { lastSampleRate = new JSONObject(r).optInt("sr", 48000); } catch (Exception ignored) {}
             if (r.contains("\"ok\":true")) runOnUiThread(MainActivity.this::startKeepAlive);
             return r;
         }
 
         @JavascriptInterface
-        public void stop() { NativeAudio.nStop(); runOnUiThread(MainActivity.this::stopKeepAlive); }
+        public void stop() {
+            NativeAudio.nStop();
+            AudioProfile.leave(MainActivity.this);
+            runOnUiThread(() -> { setVolumeControlStream(AudioManager.STREAM_MUSIC); stopKeepAlive(); });
+        }
+
+        /** Takes effect at the next start(); calling start() while running switches the profile in place. */
+        @JavascriptInterface
+        public void setSpeakerMode(boolean on) { speakerMode = on; }
+
+        @JavascriptInterface
+        public void setAutoSpeaker(boolean on) { autoSpeaker = on; }
 
         /** Output devices the user can listen on: [{id, name, kind}] (id 0 = system default). */
         @JavascriptInterface
@@ -234,23 +329,7 @@ public class MainActivity extends Activity {
 
         /** Kind of device currently used for listening. */
         @JavascriptInterface
-        public String route() {
-            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-            String r = "speaker";
-            int rank = 0;
-            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
-                String k = kind(d.getType());
-                if (k.isEmpty()) continue;
-                if (outDeviceId != 0) {
-                    if (d.getId() == outDeviceId) return k;
-                    continue;
-                }
-                // without an explicit choice Android prefers: bluetooth > wired/usb/hdmi > speaker
-                int rk = k.equals("bluetooth") ? 3 : k.equals("speaker") ? 1 : 2;
-                if (rk > rank) { rank = rk; r = k; }
-            }
-            return r;
-        }
+        public String route() { return currentRoute(); }
 
         @JavascriptInterface
         public void setParams(String json) {

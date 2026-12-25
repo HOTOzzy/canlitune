@@ -1,7 +1,7 @@
 name: build
 on:
   push:
-    branches: [main]
+    branches: ['**']   # every branch gets a test APK (run → Artifacts); only main publishes
   workflow_dispatch: {}
 
 permissions:
@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Web DSP tests
-        run: node --expose-gc web/test/dsp.test.js
+        run: |
+          node --expose-gc web/test/dsp.test.js
+          node web/test/feedback.test.js
       - name: Native core tests (real-time safety + JS/C++ equivalence)
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -pthread -o core/test/rt_test core/test/rt_test.cpp
@@ -61,6 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: VoxPulse-android, path: VoxPulse.apk }
       - name: Publish as GitHub release (direct phone download)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
@@ -72,6 +75,7 @@ jobs:
             Kablolu (3.5 mm / USB-C) kulaklık önerilir; Bluetooth tek başına ~150–300 ms gecikme ekler.
 
   pages:
+    if: github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
     continue-on-error: true   # needs Settings → Pages → Source: GitHub Actions

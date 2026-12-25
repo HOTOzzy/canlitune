@@ -3,6 +3,7 @@
 // and compares outputs + telemetry. Usage: node core/test/equivalence.test.js <path-to-ctrun>
 const fs = require('fs'), os = require('os'), path = require('path'), { execFileSync } = require('child_process');
 const { AutoTuneEngine } = require(path.join(__dirname, '..', '..', 'web', 'dsp-core.js'));
+const { voice, closedLoop } = require(path.join(__dirname, '..', '..', 'web', 'test', 'feedback.test.js'));
 const CT = process.argv[2] || path.join(__dirname, 'ctrun');
 const FS = 48000, B = 128;
 let fails = 0;
@@ -22,9 +23,9 @@ function vowelGlide(dur) { // gliding vowel with vibrato + noise burst (exercise
 }
 function runJS(sig, p) {
   const e = new AutoTuneEngine(FS); e.setParams(p);
-  const out = new Float32Array(sig.length), L = new Float32Array(B), R = new Float32Array(B), t = new Float32Array(12), tele = [];
-  for (let i = 0; i + B <= sig.length; i += B) { e.process(sig.subarray(i, i + B), L, R, B); out.set(L, i); e.telemetry(t); tele.push(Float32Array.from(t)); }
-  return { out, tele };
+  const out = new Float32Array(sig.length), L = new Float32Array(B), R = new Float32Array(B), t = new Float32Array(12), tele = [], mon = new Float32Array(sig.length); let locks = 0, cuts = 0, was = false;
+  for (let i = 0; i + B <= sig.length; i += B) { e.process(sig.subarray(i, i + B), L, R, B); out.set(L, i); for (let k = 0; k < B; k++) mon[i + k] = e.monStep(); if (e.duckT > 0 && !was) cuts++; was = e.duckT > 0; e.telemetry(t); tele.push(Float32Array.from(t)); }
+  return { out, tele, mon, locks: e.fb.serial, cuts };
 }
 function runCPP(sig, p) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-')), fi = path.join(dir, 'in.f32'), fo = path.join(dir, 'out.f32');
@@ -32,10 +33,10 @@ function runCPP(sig, p) {
   const args = [String(FS), fi, fo];
   for (const k in p) { if (k === 'mask') args.push('maskBits=' + p.mask.reduce((a, v, i) => a | (v ? 1 << i : 0), 0)); else args.push(`${k}=${typeof p[k] === 'boolean' ? (p[k] ? 1 : 0) : p[k]}`); }
   execFileSync(CT, args);
-  const ob = fs.readFileSync(fo), tb = fs.readFileSync(fo + '.tele');
+  const ob = fs.readFileSync(fo), tb = fs.readFileSync(fo + '.tele'), mb = fs.readFileSync(fo + '.mon');
   const out = new Float32Array(ob.buffer, ob.byteOffset, ob.length / 4), tf = new Float32Array(tb.buffer, tb.byteOffset, tb.length / 4), tele = [];
   for (let i = 0; i < tf.length; i += 12) tele.push(tf.subarray(i, i + 12));
-  return { out, tele };
+  return { out, tele, mon: new Float32Array(mb.buffer, mb.byteOffset, mb.length / 4) };
 }
 const sig = vowelGlide(3);
 const CASES = {
@@ -43,8 +44,15 @@ const CASES = {
   'PSOLA + formant + 2nd voice octave': { mask: [1,1,1,1,1,1,1,1,1,1,1,1], retuneMs: 15, mode: 1, formant: 3, v2Level: 0.4, v2Interval: -12, humanize: 40, flex: 30 },
   'full FX chain (Future preset-like)': { mask: [1,0,1,1,0,1,0,1,1,0,1,0], retuneMs: 15, mode: 0, compThr: -24, compRatio: 4, compAtk: 20, compRel: 120, compMakeup: 5, satDrive: 6, satMix: 0.25, dlyMs: 428, dlyFb: 0.25, dlyMix: 0.15, revTime: 0.75, revPre: 15, revMix: 0.18, v2Level: 0.18, v2Detune: 8, bodyDb: 3, presDb: -4, airDb: 6, lpfHz: 7000 },
 };
-for (const [name, p] of Object.entries(CASES)) {
-  const a = runJS(sig, p), b = runCPP(sig, p);
+// Speaker mode on real feedback: the mic signal of a simulated acoustic loop (web/test/feedback.test.js) goes through both engines.
+const SPK = { mask: [1,0,1,1,0,1,0,1,1,0,1,0], retuneMs: 0, gateDb: -40, howlGuard: true, speaker: 1 }, sung = voice({ dur: 1.6, f: 220, vib: 25, v: 'a', amp: 0.25 });
+const howl = (gainDb, seed, extra) => { const params = Object.assign({}, SPK, extra); return [params, closedLoop({ gainDb, seed, sig: sung, params, tail: 2 }).mic]; };
+CASES['speaker mode: steady howl, notches'] = howl(3, 4, { bypass: true });
+CASES['speaker mode: wandering howl, cuts + lowered monitor'] = howl(6, 3, {});
+CASES['speaker mode: +12 dB loop, clamped FX, PSOLA'] = howl(12, 1, { mode: 1, revMix: 0.4, dlyMix: 0.2, dlyFb: 0.6, compMakeup: 9 });
+CASES['speaker mode, monitor muted'] = [Object.assign({}, SPK, { monMute: 1 }), sig];
+for (const [name, c] of Object.entries(CASES)) {
+  const [p, x] = Array.isArray(c) ? c : [c, sig], a = runJS(x, p), b = runCPP(x, p);
   let num = 0, den = 0, maxd = 0;
   for (let i = 0; i < a.out.length; i++) { const d = a.out[i] - b.out[i]; num += d * d; den += a.out[i] * a.out[i]; maxd = Math.max(maxd, Math.abs(d)); }
   const snr = 10 * Math.log10(den / Math.max(num, 1e-30));
@@ -54,6 +62,11 @@ for (const [name, p] of Object.entries(CASES)) {
     if (a.tele[k][4] >= 0 && b.tele[k][4] >= 0) { voicedBlocks++; maxCents = Math.max(maxCents, Math.abs(a.tele[k][4] - b.tele[k][4]) * 100); }
   }
   check(`[${name}] output JS vs C++`, snr > 60, `match SNR ${snr.toFixed(1)} dB, max |diff| ${maxd.toExponential(2)}`);
+  if (p.speaker) {
+    let md = 0, st = 0; for (let i = 0; i < a.mon.length; i++) md = Math.max(md, Math.abs(a.mon[i] - b.mon[i])); for (let k = 0; k < a.tele.length; k++) if (a.tele[k][9] !== b.tele[k][9]) st++;
+    const need = /notches/.test(name) ? a.locks > 0 : /cuts|loop/.test(name) ? a.cuts > 0 : true;
+    check(`[${name}] monitor gain + feedback state JS vs C++`, md < 1e-6 && st === 0 && need, `max gain diff ${md.toExponential(1)}, state mismatches ${st}, exercised: ${a.cuts} cuts, ${a.locks} notches`);
+  }
   check(`[${name}] telemetry JS vs C++`, noteMismatch === 0 && maxCents < 0.1, `target-note mismatches ${noteMismatch}/${a.tele.length}, max detected-pitch diff ${maxCents.toFixed(4)} c over ${voicedBlocks} voiced blocks`);
 }
 process.exit(fails ? 1 : 0);

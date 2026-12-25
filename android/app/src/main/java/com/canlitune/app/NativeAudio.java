@@ -5,7 +5,8 @@ final class NativeAudio {
     static { System.loadLibrary("canlitune"); }
     private NativeAudio() {}
 
-    static native String nStart(int sdkInt, int micDeviceId, int outDeviceId);
+    /** useAec: loudspeaker profile (shared streams, VoiceCommunication mic → system echo canceller); false = headphone profile. */
+    static native String nStart(int sdkInt, int micDeviceId, int outDeviceId, boolean useAec);
     static native void nStop();
     static native void nSetParams(String[] keys, double[] values);
     static native void nMeasure();

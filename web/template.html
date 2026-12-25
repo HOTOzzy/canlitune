@@ -240,6 +240,9 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
 .fl{display:block;margin:16px 0 8px}
 .pbar{height:3px;background:#3d3248;border-radius:2px;overflow:hidden;margin:12px 0 0}.pbar i{display:block;height:100%;width:0;background:var(--grad);transition:width .15s linear}
 #tuneCard.flash{animation:flashc .9s ease}@keyframes flashc{0%{border-color:rgba(109,229,236,.7)}100%{border-color:var(--line)}}
+.spk .ctl{margin:0}.spk .ctl+.ctl{margin-top:4px;padding-top:4px;border:0}.spk .ctl label{font-size:12px;margin:0;color:#cfc8d6}
+#spkLive .ctl label{font-size:15px;font-weight:500;color:var(--tx)}
+#spkTx{margin:4px 0 0;font-size:11px;color:var(--mut)}#spkTx.on{color:var(--acc2)}#spkTx.warn{color:var(--gold)}
 .hide{display:none!important}
 </style>
 </head>
@@ -267,9 +270,15 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
     <div class="chead foot"><span>−8s</span><span>ŞİMDİ</span></div>
   </div>
   <div class="card preset" id="bEditGo" role="button"><i class="bar"></i><span><b id="activePreset">Varsayılan</b><small id="presetSub"></small></span><em>Düzenle  ↗</em></div>
+  <div class="card spk" id="spkCard">
+    <div id="spkLive"></div>
+    <p id="spkTx"></p>
+    <div id="spkAuto" class="nat hide"></div>
+    <p class="small" style="margin:10px 0 0">Kulaksız dinlerken aç: yankı engelleme (AEC) ve uğultu filtresi çalışır; reverb, delay ve makeup sınırlanır, gecikme biraz artar. En temiz kulaksız kayıt için Hızlı ayar'dan <b>Monitör</b>'ü kapat: sesin hoparlöre gitmez, autotune'lu kayıt sürer.</p>
+  </div>
   <div class="lvl"><div class="chead"><span class="lbl">Giriş</span><span id="mInTx">–∞</span></div><div class="segs" id="mIn"></div></div>
   <div class="lvl"><div class="chead"><span class="lbl">Çıkış</span><span id="mOutTx">–∞</span></div><div class="segs" id="mOut"></div></div>
-  <p class="status" id="gateTx">Kulaklık kullan: hoparlörden dinlersen ses mikrofona geri döner.</p>
+  <p class="status" id="gateTx">En iyisi kablolu kulaklık. Kulaksızsan Hoparlör modunu aç.</p>
   <div class="actbar">
     <button class="pri grow" id="bMic">Mikrofonla başlat</button>
     <button class="sec" id="bFile">Dosya</button>
@@ -319,6 +328,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
       <span class="nat hide">Çıkış tamponu / MMAP</span><span class="nat hide" id="lBuf">–</span>
       <span class="nat hide">Kopma (xrun) çıkış / mikrofon</span><span class="nat hide" id="lXr">–</span>
       <span class="nat hide">Dinleme cihazı</span><span class="nat hide" id="lRoute">–</span>
+      <span>Ses profili</span><span id="lProf">–</span>
     </div>
     <div class="msg" id="btWarn"></div>
     <button style="margin-top:12px;width:100%" id="bMeasure">Gerçek gecikmeyi ölç (hoparlör → mikrofon)</button>
@@ -375,7 +385,7 @@ table{border-collapse:collapse;width:100%;font-size:12px}td,th{border-bottom:1px
   <div class="card"><h2>Hoparlör / soundbar çıkışı</h2>
     <div class="nat hide"><div class="ctl"><label><span>Çıkış cihazı</span></label><div class="row"><select id="outSel" style="flex:1"></select><button id="bOutRef">↻</button></div></div></div>
     <div id="spkCtl"></div>
-    <p class="small" style="margin:6px 0 0"><b>Nasıl bağlanır:</b> soundbar'ı telefona Bluetooth, AUX (3.5 mm / USB-C dönüştürücü) ya da USB ile bağla; ses otomatik oraya gider, istersen yukarıdan seç. <b>Kablo</b> gecikmeyi düşük tutar; <b>Bluetooth</b> ~150–300 ms gecikir (yankı gibi duyulur). Hoparlörden dinlerken “Hoparlör modu”nu aç, telefonu mikrofon gibi ağzına yakın tut ve hoparlöre doğrultma: uğultu (feedback) riski azalır.</p>
+    <p class="small" style="margin:6px 0 0"><b>Nasıl bağlanır:</b> soundbar'ı telefona Bluetooth, AUX (3.5 mm / USB-C dönüştürücü) ya da USB ile bağla; ses otomatik oraya gider, istersen yukarıdan seç. <b>Kablo</b> gecikmeyi düşük tutar; <b>Bluetooth</b> ~150–300 ms gecikir (yankı gibi duyulur). Hoparlörden dinlerken “Hoparlör modu”nu aç, telefonu mikrofon gibi ağzına yakın tut ve hoparlöre doğrultma. Soundbar ya da harici hoparlör bağlayınca bu modu kendin açman gerekir: uygulama bağlanan cihazın kulaklık mı hoparlör mü olduğunu bilemez.</p>
   </div>
 </section>
 
@@ -457,8 +467,8 @@ const DEF = { key:9, scale:'minor', custom:[1,1,1,1,1,1,1,1,1,1,1,1], voice:'wid
   satDrive:0, satMix:0, bpm:120, dlyDiv:1, dlyFb:0.25, dlyMix:0, dlyDamp:0.4, revTime:1.2, revDamp:0.5, revPre:15, revMix:0.12, bodyDb:0, presDb:0, airDb:0, lpfHz:20000, outDb:0, howlGuard:true, speaker:false };
 const PRESET_KEYS = Object.keys(DEF).filter(k => k !== 'bypass' && k !== 'speaker');
 let S = Object.assign({}, DEF);
-let ctx = null, node = null, outGain = null, stream = null, srcNode = null, wakeLock = null, running = false, modeName = '';
-let telem = null, muted = false, measuring = false, measSeen = false, inLat = 0, activePreset = 'varsayılan';
+let ctx = null, node = null, stream = null, srcNode = null, wakeLock = null, running = false, modeName = '';
+let telem = null, muted = false, measuring = false, measSeen = false, route = '', inLat = 0, activePreset = 'varsayılan';
 const ART = JSON.parse($('#preset-data').textContent), LIBSRC = JSON.parse($('#artist-data').textContent);
 
 /* ---------- state -> engine ---------- */
@@ -475,6 +485,7 @@ function engineParams() {
   p.dlyMs = 60000 / S.bpm * S.dlyDiv;
   p.mode = +S.mode;
   p.speaker = S.speaker ? 1 : 0;
+  p.monMute = muted ? 1 : 0;   // canlı vokal hoparlöre gitmez; kayıt sürer
   if (S.speaker) { p.gateDb = Math.max(p.gateDb, -40); p.howlGuard = true; }  // hoparlör modu: yalnız yakın ses kapıyı açar
   delete p.custom; delete p.key; delete p.scale; delete p.voice; delete p.bpm; delete p.dlyDiv;
   return p;
@@ -490,14 +501,14 @@ function nativeParams() {
 }
 const Native = NATIVE === 'android' ? {
   name: 'yerel motor (Oboe)',
-  start: () => { try { return Promise.resolve(JSON.parse(window.CanliNative.start())); } catch (e) { return Promise.resolve({ ok:false, err:String(e) }); } },
+  start: () => { try { window.CanliNative.setSpeakerMode(!!S.speaker); return Promise.resolve(JSON.parse(window.CanliNative.start())); } catch (e) { return Promise.resolve({ ok:false, err:String(e) }); } },
   stop: () => { try { window.CanliNative.stop(); } catch (e) {} },
   params: p => window.CanliNative.setParams(JSON.stringify(p)),
   measure: () => window.CanliNative.measure(),
   poll: () => { try { return JSON.parse(window.CanliNative.telemetry()); } catch (e) { return null; } },
 } : NATIVE === 'ios' ? {
   name: 'yerel motor (iOS)',
-  start: () => new Promise(res => { window.__canliStarted = res; window.webkit.messageHandlers.canli.postMessage({ cmd:'start' }); }),
+  start: () => new Promise(res => { window.__canliStarted = res; Native.params(nativeParams()); /* carries speaker mode: picks the audio unit */ window.webkit.messageHandlers.canli.postMessage({ cmd:'start' }); }),
   stop: () => window.webkit.messageHandlers.canli.postMessage({ cmd:'stop' }),
   params: p => window.webkit.messageHandlers.canli.postMessage({ cmd:'params', p }),
   measure: () => window.webkit.messageHandlers.canli.postMessage({ cmd:'measure' }),
@@ -604,6 +615,7 @@ class ATProc extends AudioWorkletProcessor {
   constructor() {
     super();
     this.e = new AutoTuneEngine(sampleRate); this.t = new Float32Array(12); this.cnt = 0; this.sab = null;
+    this.sl = new Float32Array(4096); this.sr = new Float32Array(4096);
     this.port.onmessage = (ev) => { const d = ev.data;
       if (d.type === 'params') this.e.setParams(d.p);
       else if (d.type === 'measure') this.e.measureStart();
@@ -611,9 +623,11 @@ class ATProc extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const ich = inputs[0] && inputs[0][0] ? inputs[0][0] : null;
-    const o = outputs[0], L = o[0], R = o[1] || o[0];
-    if (!L) return true;
-    this.e.process(ich, L, R, L.length);
+    const o = outputs[0], m = outputs[1], n = m && m[0] ? m[0].length : o[0] ? o[0].length : 0;
+    if (!n) return true;
+    const L = o[0] || this.sl, R = o[1] || this.sr;         // output 0: the tuned voice, tapped by the recorder
+    this.e.process(ich, L, R, n);
+    if (m && m[0]) { const a = m[0], b = m[1] || m[0]; for (let i = 0; i < n; i++) { const g = this.e.monStep(); a[i] = L[i] * g; b[i] = R[i] * g; } } // output 1: loudspeaker
     if (++this.cnt >= 10) { this.cnt = 0;
       if (this.sab) { this.e.telemetry(this.sab); }       // zero-allocation path (needs cross-origin isolation)
       else { this.e.telemetry(this.t); this.port.postMessage(this.t); } }
@@ -626,13 +640,12 @@ async function buildGraph() {
   const code = $('#dsp-src').textContent + '\n' + PROC;
   const url = URL.createObjectURL(new Blob([code], { type:'application/javascript' }));
   await ctx.audioWorklet.addModule(url);
-  node = new AudioWorkletNode(ctx, 'autotune', { numberOfInputs:1, numberOfOutputs:1, outputChannelCount:[2], channelCount:1, channelCountMode:'explicit', channelInterpretation:'speakers' });
+  node = new AudioWorkletNode(ctx, 'autotune', { numberOfInputs:1, numberOfOutputs:2, outputChannelCount:[2, 2], channelCount:1, channelCountMode:'explicit', channelInterpretation:'speakers' });
   node.port.onmessage = e => { telem = e.data; };
   if (self.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined') {
     const buf = new SharedArrayBuffer(12 * 4); sabView = new Float32Array(buf); node.port.postMessage({ type:'sab', buf });
   }
-  outGain = ctx.createGain(); outGain.gain.value = muted ? 0 : 1;
-  node.connect(outGain).connect(ctx.destination);
+  node.connect(ctx.destination, 1);
   node.port.postMessage({ type:'params', p: engineParams() });
 }
 function newCtx() {
@@ -640,30 +653,36 @@ function newCtx() {
   ctx = new AC({ latencyHint:'interactive' });
   return ctx.resume();
 }
+const micOpts = () => ({ audio: { echoCancellation: !!S.speaker, noiseSuppression: false, autoGainControl: false, channelCount: 1, latency: 0 } });
+function micInfo() {   // what the browser really gave us
+  const tr = stream.getAudioTracks()[0], st = tr.getSettings ? tr.getSettings() : {};
+  inLat = st.latency ? st.latency * 1000 : 0; aecOn = !!st.echoCancellation;
+  if (aecOn && !S.speaker) msg('Uyarı: tarayıcı yankı engellemeyi kapatmadı; gecikme ve ses kalitesi etkilenebilir.', '');
+  spkText();
+}
 async function startMic() {
   await stop();
   msg('');
+  if (NATIVE === 'android') setRoute(window.CanliNative.route());   // hoparlör mü kulaklık mı: profil buna göre
+  spkApplied = !!S.speaker;
   if (Native) {
     const r = await Native.start();
     if (!r.ok) {
       if (r.err === 'perm') { msg('Mikrofon izni isteniyor…'); window.__canliPerm = g => g ? startMic() : msg('Mikrofon izni verilmedi. Ayarlar → Uygulamalar → VoxPulse → İzinler.', 'err'); return; }
       msg('Yerel ses motoru başlatılamadı: ' + r.err, 'err'); return;
     }
-    nativeActive = true; modeName = Native.name; inLat = r.inLat || 0; Native.params(nativeParams()); started(); return;
+    nativeActive = true; modeName = Native.name; inLat = r.inLat || 0; aecOn = !!r.aecOn; if (r.route) setRoute(r.route); Native.params(nativeParams()); started(); return;
   }
   if (!window.isSecureContext) { msg('Mikrofon yalnızca HTTPS (veya localhost) üzerinde çalışır. Dosyayı HTTPS bir adreste aç.', 'err'); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg('Bu tarayıcı mikrofon erişimi sunmuyor.', 'err'); return; }
   try {
     const resumed = newCtx();
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:1, latency:0 } });
+    stream = await navigator.mediaDevices.getUserMedia(micOpts());
     await resumed;
     if (!ctx.audioWorklet) throw new Error('AudioWorklet desteklenmiyor (Chrome 66+, Safari 14.5+ gerekir).');
     await buildGraph();
     srcNode = ctx.createMediaStreamSource(stream); srcNode.connect(node);
-    const st = stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {};
-    inLat = st.latency ? st.latency * 1000 : 0;
-    modeName = 'mikrofon'; started();
-    if (st.echoCancellation) msg('Uyarı: tarayıcı yankı engellemeyi kapatmadı; gecikme ve ses kalitesi etkilenebilir.', '');
+    modeName = 'mikrofon'; started(); micInfo();
   } catch (e) {
     await stop();
     const blocked = /Permission|NotAllowed|denied|policy|SecurityError/i.test(e.name + ' ' + e.message);
@@ -680,14 +699,14 @@ async function startFile(file) {
   } catch (e) { await stop(); msg('Dosya açılamadı: ' + e.message, 'err'); }
 }
 async function started() {
-  running = true; $('#stateDot').classList.add('on'); $('#stateTx').textContent = modeName;
+  running = true; spkText(); $('#stateDot').classList.add('on'); $('#stateTx').textContent = modeName;
   $('#bStop').classList.remove('hide'); document.body.classList.add('run');
   try { if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 async function stop() {
   if (typeof recOn !== 'undefined' && recOn) await recToggle();
   if (typeof Beat !== 'undefined') Beat.pause();
-  running = false; lastT = null;
+  running = false; lastT = null; aecOn = false; measEnd();
   if (nativeActive) { Native.stop(); nativeActive = false; nativeLast = null; }
   try { if (srcNode) { srcNode.disconnect(); if (srcNode.stop) srcNode.stop(); } } catch (e) {}
   if (stream) stream.getTracks().forEach(t => t.stop());
@@ -695,27 +714,88 @@ async function stop() {
   ctx = node = srcNode = stream = null; telem = null; sabView = null;
   try { if (wakeLock) await wakeLock.release(); } catch (e) {} wakeLock = null;
   $('#stateDot').classList.remove('on'); $('#stateTx').textContent = 'kapalı'; lvlS = 0; document.documentElement.style.setProperty('--lvl', '0'); eqBars.forEach(e => { e.style.transform = ''; }); $('#bStop').classList.add('hide'); document.body.classList.remove('run');
-  seg($('#mIn'), 0); seg($('#mOut'), 0); $('#centBar').classList.add('off'); $('#kDot').classList.add('off');
+  spkText(); seg($('#mIn'), 0); seg($('#mOut'), 0); $('#centBar').classList.add('off'); $('#kDot').classList.add('off');
 }
 $('#bMic').onclick = startMic;
 $('#bFile').onclick = () => $('#fileIn').click();
 $('#fileIn').onchange = e => { const f = e.target.files[0]; if (f) startFile(f); e.target.value = ''; };
 $('#bStop').onclick = stop;
 $('#bBypass').onclick = () => { setVal('bypass', !S.bypass); $('#bBypass').classList.toggle('on', S.bypass); $('#bBypass').textContent = S.bypass ? 'Bypass AÇIK' : 'Bypass'; };
-$('#bMute').onclick = () => { muted = !muted; if (outGain) outGain.gain.value = muted ? 0 : 1; $('#bMute').textContent = muted ? 'Monitör sessiz' : 'Monitör açık'; $('#bMute').classList.toggle('on', muted); };
-$('#bMeasure').onclick = () => {
+$('#bMute').onclick = () => { muted = !muted; send(); $('#bMute').textContent = muted ? 'Monitör sessiz' : 'Monitör açık'; $('#bMute').classList.toggle('on', muted); };
+$('#bMeasure').onclick = async () => {
   if (!nativeActive && (!node || modeName !== 'mikrofon')) { msg('Önce mikrofonla başlat.', 'err'); return; }
+  if (measuring) return;
   measuring = true; measSeen = false; $('#lMeas').textContent = 'ölçülüyor…';
+  if (S.speaker) { measSpk = true; setSpeaker(false); await reconfP; if (!running) return; }   // AEC would remove the test click
   if (nativeActive) Native.measure(); else node.port.postMessage({ type:'measure' });
 };
 document.addEventListener('visibilitychange', async () => { if (!document.hidden && running && ctx && ctx.state !== 'running') { try { await ctx.resume(); } catch (e) {} } });
+
+/* ---------- speaker mode: which profile runs, and switching it live ---------- */
+// S.speaker is the setting. It is changed by the user (Canlı / Karaoke checkbox) or, on phones, by the output route.
+let spkAuto = true, spkManual = '', spkPrev = false, routeSay = null, autoSet = false, spkApplied = false, aecOn = false, measSpk = false, reconfP = Promise.resolve();
+try { spkAuto = localStorage.getItem('canlitune.autospk') !== '0'; } catch (e) {}
+const isLoud = r => r === 'speaker' || r === 'hdmi';
+function setSpeaker(on) { autoSet = true; setVal('speaker', on); autoSet = false; }
+function measEnd() { measuring = false; if (measSpk) { measSpk = false; setSpeaker(true); } }
+function spkText(st) {   // st: engine feedback state (1 = speaker cut now, 2 = held by notches / lowered monitor)
+  const on = !!S.speaker, el = $('#spkTx'); let tx, k = '';
+  if (!on) { tx = running && isLoud(route) ? 'Kapalı. Ses hoparlörden çıkıyor, uğultu yapabilir.' : 'Kapalı: kulaklık için düşük gecikmeli mod.'; if (running && isLoud(route)) k = 'warn'; }
+  else if (muted) tx = 'Açık. Monitör kapalı, sesin hoparlöre gitmiyor.';
+  else if (!running) tx = 'Açık. Mikrofon başlayınca devreye girer.';
+  else if (st === 1) { tx = 'Uğultu yakalandı, hoparlör bir an kısıldı.'; k = 'warn'; }
+  else if (st === 2) { tx = 'Uğultu bastırılıyor.'; k = 'on'; }
+  else { tx = aecOn ? 'Açık. Yankı engelleme ve uğultu filtresi çalışıyor.' : 'Açık. Bu cihaz yankı engelleme vermedi, yalnız uğultu filtresi çalışıyor.'; k = aecOn ? 'on' : 'warn'; }
+  if (el.textContent !== tx) el.textContent = tx; if (el.className !== k) el.className = k;
+  $('#lProf').textContent = !running ? '–' : !spkApplied ? 'Kulaklık (düşük gecikme)' : aecOn ? 'Hoparlör (AEC açık)' : 'Hoparlör (AEC yok)';
+}
+function onSpeaker() {   // runs on every change of S.speaker, whoever made it
+  if (!autoSet && !!S.speaker !== spkPrev) { spkManual = route || '-'; if (routeSay) { routeSay(''); routeSay = null; } }   // the user decided for this output: leave it alone
+  spkPrev = !!S.speaker;
+  spkText();
+  if (running && !!S.speaker !== spkApplied) reconfP = reconfP.then(reconfigure);
+}
+// Bring the running audio path in line with S.speaker without ending the session (or a take that is being recorded).
+async function reconfigure() {
+  if (!running || !!S.speaker === spkApplied) return;
+  spkApplied = !!S.speaker;
+  if (nativeActive) {
+    if (NATIVE === 'ios') { Native.params(nativeParams()); return; }   // the iOS engine rebuilds itself
+    const r = await Native.start();
+    if (!r.ok) { await stop(); msg('Ses motoru yeni profille başlatılamadı: ' + r.err, 'err'); return; }
+    aecOn = !!r.aecOn; Native.params(nativeParams()); spkText();
+  } else if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+    try {
+      const s = await navigator.mediaDevices.getUserMedia(micOpts());
+      if (!running || !ctx) { s.getTracks().forEach(t => t.stop()); return; }
+      stream = s; const old = srcNode; srcNode = ctx.createMediaStreamSource(s); srcNode.connect(node); old.disconnect();
+      if (recDest && recSrc.includes(old)) { recSrc = recSrc.map(n => n === old ? srcNode : n); srcNode.connect(recDest); }
+      micInfo();
+    } catch (e) { await stop(); msg('Mikrofon yeni ayarla açılamadı: ' + e.message, 'err'); }
+  }
+}
+// Output route reported by the app. Headphones pulled out -> speaker mode on, plugged in -> off, unless the user chose otherwise.
+function setRoute(r) {
+  if (!r || r === route) return;
+  const first = !route; route = r; if (spkManual !== r) spkManual = '';
+  const loud = isLoud(r), say = $('#t-kar').classList.contains('act') ? kmsg : msg; if (!first) routeSay = say;
+  if (spkAuto && !spkManual && !measuring && !!S.speaker !== loud) {
+    setSpeaker(loud);
+    if (!first) say(loud ? 'Ses artık hoparlörden çıkıyor: Hoparlör modu açıldı (yankı engelleme + uğultu önleme).'
+      : r === 'bluetooth' ? 'Bluetooth bağlandı: Hoparlör modu kapandı. Bağlanan bir hoparlör ya da soundbar ise modu tekrar aç.'
+      : 'Kulaklık takıldı: Hoparlör modu kapandı, düşük gecikmeli moda dönüldü.', 'ok');
+  } else if (loud && !S.speaker && !first && !measuring) say('Ses hoparlörden çıkıyor ve Hoparlör modu kapalı: uğultu yapabilir.', 'err');
+  spkText();
+}
+window.__canliRoute = r => { setRoute(r); if (nativeActive && !!S.speaker === spkApplied) Native.params(nativeParams()); };   // the app mutes the monitor on unplug; this restores the user's setting
 
 /* ---------- telemetry UI ---------- */
 const H = 300, hIn = new Float32Array(H).fill(-1), hTg = new Float32Array(H).fill(-1); let hI = 0;
 const cv = $('#graph'), g2 = cv.getContext('2d');
 const db = v => v > 1e-6 ? 20 * Math.log10(v) : -120;
 const nn = m => m < 0 ? '–' : NOTES[((Math.round(m) % 12) + 12) % 12] + (Math.floor(Math.round(m) / 12) - 1);
-let lastSeen = 0, routeAt = 0, route = '', lastT = null, lvlS = 0;
+let lastSeen = 0, routeAt = 0, lastT = null, lvlS = 0;
 const eqBars = Array.from(document.querySelectorAll('#eq i'));
 function seg(el, f) { const c = el.children, n = Math.round(Math.max(0, Math.min(1, f)) * c.length); if (el._n === n) return; el._n = n; for (let i = 0; i < c.length; i++) c[i].className = i < n ? (i < 15 ? 'a' : i < 28 ? 'b' : 'c') : ''; }
 function setNote(el, v) { if (el.dataset.v === v) return false; el.dataset.v = v; const m = /^([A-G]#?)(-?\d+)$/.exec(v); if (m) el.innerHTML = m[1] + '<sup>' + m[2] + '</sup>'; else el.textContent = v; return true; }
@@ -749,13 +829,15 @@ function frame() {
   $('#lIn').textContent = inLat ? inLat.toFixed(1) + ' ms' : 'rapor yok';
   const fifoMs = nativeActive && t.length > 20 ? t[20] : 0;
   $('#lTot').textContent = (t[7] + out + inLat + fifoMs).toFixed(1) + ' ms';
-  { const g = $('#gateTx'); g.textContent = t[9] ? '⚠ Geri besleme: çıkış kısıldı — kulaklık kullan' : `${t[8] ? 'Gate açık' : 'Gate kapalı'} · düzeltme ${t[6] >= 0 ? '+' : '−'}${Math.abs(t[6]).toFixed(0)} cent · ~${(t[7] + out + inLat + fifoMs).toFixed(0)} ms gecikme`; g.style.color = t[9] ? 'var(--bad)' : ''; }
+  { const g = $('#gateTx'); g.textContent = t[9] === 1 ? (S.speaker ? '⚠ Geri besleme: hoparlör bir an kısıldı' : '⚠ Geri besleme: çıkış kısıldı. Kulaklık kullan ya da Hoparlör modunu aç') : `${t[8] ? 'Gate açık' : 'Gate kapalı'} · düzeltme ${t[6] >= 0 ? '+' : '−'}${Math.abs(t[6]).toFixed(0)} cent · ~${(t[7] + out + inLat + fifoMs).toFixed(0)} ms gecikme`; g.style.color = t[9] === 1 ? 'var(--bad)' : ''; }
+  spkText(t[9]);
+  if (NATIVE === 'ios' && t.length >= 18 && now0 - routeAt > 500) { routeAt = now0; aecOn = !!t[16]; setRoute(t[17] ? 'speaker' : 'wired'); }
   if (nativeActive && t.length > 20) {
     $('#lFifo').textContent = fifoMs.toFixed(1) + ' ms';
     $('#lBuf').textContent = `${t[17]} örnek / ${t[18] ? 'evet' : 'hayır'}`;
     $('#lXr').textContent = `${t[16]} / ${t[19]}`;
-    if (now0 - routeAt > 1000) { routeAt = now0; route = window.CanliNative.route ? window.CanliNative.route() : '?';
-      $('#lRoute').textContent = { bluetooth:'Bluetooth', wired:'Kablolu kulaklık', usb:'USB', speaker:'Hoparlör' }[route] || route;
+    if (now0 - routeAt > 1000) { routeAt = now0; setRoute(window.CanliNative.route());
+      $('#lRoute').textContent = { bluetooth:'Bluetooth', wired:'Kablolu kulaklık', usb:'USB', speaker:'Hoparlör', hdmi:'HDMI' }[route] || route;
       const w = $('#btWarn');
       if (route === 'bluetooth') { w.textContent = 'Bluetooth kulaklık: Bluetooth ses kodlaması tek başına ~150–300 ms gecikme ekler (bu uygulamanın dışında). Kendi sesini hem kafandan doğrudan hem de geç duyduğun için “uzama / yankı” hissi oluşur. Canlı kullanım için kablolu (3.5 mm ya da USB-C) kulaklık kullan.'; w.className = 'msg show'; }
       else w.className = 'msg'; }
@@ -763,7 +845,7 @@ function frame() {
   $('#lSr').textContent = nativeActive ? `${t[12] || '?'} Hz / ${t[13] || '?'}` : ctx ? `${ctx.sampleRate} Hz / 128` : '–';
   if (measuring && t[11] !== 0) measSeen = true;
   if (measuring && measSeen && t[11] === 0 && t[10] !== -1) {
-    measuring = false;
+    measEnd();
     if (t[10] < 0) { $('#lMeas').textContent = 'başarısız'; msg('Tık sesi mikrofona ulaşmadı: kulaklığı çıkar, sesi aç, tekrar dene.', 'err'); }
     else { $('#lMeas').textContent = t[10].toFixed(1) + ' ms'; $('#lMeasTot').textContent = (t[10] + t[7]).toFixed(1) + ' ms'; }
   }
@@ -1115,7 +1197,15 @@ document.addEventListener('click', async e => {
 renderRecs();
 
 // --- output device + speaker mode ---
-$('#spkCtl').appendChild(check('speaker', 'Hoparlör modu (uğultu bastırma, yalnız yakın ses)'));
+$('#spkCtl').appendChild(check('speaker', 'Hoparlör modu (AEC + Uğultu Önleme)'));
+$('#spkLive').appendChild(check('speaker', 'Hoparlör modu'));
+{ const w = document.createElement('div'); w.className = 'ctl';
+  w.innerHTML = '<label style="align-items:center"><span>Kulaklık çıkınca kendisi açılsın</span><input type="checkbox" style="width:24px;height:24px"></label>';
+  const c = w.querySelector('input'); c.checked = spkAuto; $('#spkAuto').appendChild(w);
+  const tell = () => { if (NATIVE === 'android') window.CanliNative.setAutoSpeaker(spkAuto); };
+  c.addEventListener('change', () => { spkAuto = c.checked; try { localStorage.setItem('canlitune.autospk', spkAuto ? '1' : '0'); } catch (e) {} tell(); }); tell(); }
+bind('speaker', null, onSpeaker);
+if (NATIVE === 'android') setRoute(window.CanliNative.route());
 const KIND_TR = { bluetooth: 'Bluetooth', wired: 'Kablolu', usb: 'USB', hdmi: 'HDMI', speaker: 'Telefon hoparlörü' };
 function fillOutputs() {
   if (!AND) return; const sel = $('#outSel'); let list = []; try { list = JSON.parse(window.CanliNative.outputs()); } catch (e) {}

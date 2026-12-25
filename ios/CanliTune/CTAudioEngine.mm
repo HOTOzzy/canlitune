@@ -29,12 +29,19 @@ static OSStatus RenderCB(void *ref, AudioUnitRenderActionFlags *flags, const Aud
   float *outL = (float *)io->mBuffers[0].mData;
   float *outR = io->mNumberBuffers > 1 ? (float *)io->mBuffers[1].mData : nullptr;
   st->bridge.render(st->in.data(), outL, outR, (int)frames);
+  for (UInt32 i = 0; i < frames; i++) {  // monitor mute / feedback cut; exactly 1 otherwise
+    const float g = st->bridge.monitorGain();
+    outL[i] *= g; if (outR) outR[i] *= g;
+  }
   return noErr;
 }
 
 @implementation CTAudioEngine {
   CTRenderState *_st;
   BOOL _running;
+  BOOL _speaker;     // the UI's speaker mode
+  BOOL _voice;       // running with Apple's echo canceller (VoiceProcessingIO)?
+  double _sr;
 }
 
 - (instancetype)init {
@@ -66,13 +73,24 @@ static NSString *ErrJSON(NSString *e) { return [NSString stringWithFormat:@"{\"o
   }];
 }
 
+/// YES when the sound leaves the phone's own speaker. (Before the session is active the route can still be the
+/// earpiece; the DefaultToSpeaker option turns that into the loudspeaker.)
+- (BOOL)onOwnSpeaker {
+  for (AVAudioSessionPortDescription *p in AVAudioSession.sharedInstance.currentRoute.outputs)
+    if (![p.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker] && ![p.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) return NO;
+  return YES;
+}
+- (BOOL)wantsVoiceProcessing { return _speaker || [self onOwnSpeaker]; }
+
 - (NSString *)startNow {
   [self teardown];
   AVAudioSession *s = AVAudioSession.sharedInstance;
   NSError *e = nil;
-  // Measurement mode: no system voice processing (AGC/NS/AEC) → lowest latency, uncoloured signal
+  // Headphones: Measurement mode + RemoteIO, no system voice processing (AGC/NS/AEC) → lowest latency, uncoloured signal.
+  // Loudspeaker: VoiceChat mode + VoiceProcessingIO, Apple's echo canceller takes the speaker sound out of the mic.
+  _voice = [self wantsVoiceProcessing];
   [s setCategory:AVAudioSessionCategoryPlayAndRecord
-            mode:AVAudioSessionModeMeasurement
+            mode:_voice ? AVAudioSessionModeVoiceChat : AVAudioSessionModeMeasurement
          options:AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothA2DP
            error:&e];
   if (e) return ErrJSON(e.localizedDescription);
@@ -80,20 +98,25 @@ static NSString *ErrJSON(NSString *e) { return [NSString stringWithFormat:@"{\"o
   [s setPreferredIOBufferDuration:128.0 / 48000.0 error:nil];  // iOS rounds to its nearest supported size
   [s setActive:YES error:&e];
   if (e) return ErrJSON(e.localizedDescription);
-  double sr = s.sampleRate;
+  double sr = _sr = s.sampleRate;
 
-  AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0};
+  AudioComponentDescription d = {kAudioUnitType_Output, _voice ? kAudioUnitSubType_VoiceProcessingIO : kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0};
   AudioComponent comp = AudioComponentFindNext(NULL, &d);
-  if (!comp || AudioComponentInstanceNew(comp, &_st->unit) != noErr) return ErrJSON(@"RemoteIO açılamadı");
+  if (!comp || AudioComponentInstanceNew(comp, &_st->unit) != noErr) return ErrJSON(@"Ses birimi açılamadı");
   UInt32 one = 1;
   AudioUnitSetProperty(_st->unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof one);
   AudioUnitSetProperty(_st->unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &one, sizeof one);
+
+  if (_voice) {  // echo cancelling only: AGC would pump the level of held notes
+    UInt32 off = 0;
+    AudioUnitSetProperty(_st->unit, kAUVoiceIOProperty_VoiceProcessingEnableAGC, kAudioUnitScope_Global, 1, &off, sizeof off);
+  }
 
   AudioStreamBasicDescription f = {0};
   f.mSampleRate = sr; f.mFormatID = kAudioFormatLinearPCM;
   f.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
   f.mBytesPerPacket = 4; f.mFramesPerPacket = 1; f.mBytesPerFrame = 4; f.mBitsPerChannel = 32;
-  f.mChannelsPerFrame = 2;
+  f.mChannelsPerFrame = _voice ? 1 : 2;  // the voice unit plays mono; RenderCB handles both
   AudioUnitSetProperty(_st->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f);   // to speaker
   f.mChannelsPerFrame = 1;
   AudioUnitSetProperty(_st->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &f, sizeof f);  // from mic
@@ -110,8 +133,9 @@ static NSString *ErrJSON(NSString *e) { return [NSString stringWithFormat:@"{\"o
   if (AudioUnitInitialize(_st->unit) != noErr) { [self teardown]; return ErrJSON(@"AudioUnit başlatılamadı"); }
   if (AudioOutputUnitStart(_st->unit) != noErr) { [self teardown]; return ErrJSON(@"Ses başlatılamadı"); }
   _running = YES;
-  return [NSString stringWithFormat:@"{\"ok\":true,\"sr\":%.0f,\"burst\":%.0f,\"inLat\":%.2f}", sr, s.IOBufferDuration * sr,
-                                    (s.inputLatency + s.IOBufferDuration) * 1000];
+  return [NSString stringWithFormat:@"{\"ok\":true,\"sr\":%.0f,\"burst\":%.0f,\"inLat\":%.2f,\"aec\":%@,\"aecOn\":%@,\"route\":\"%@\"}", sr, s.IOBufferDuration * sr,
+                                    (s.inputLatency + s.IOBufferDuration) * 1000, _voice ? @"true" : @"false", _voice ? @"true" : @"false",
+                                    [self onOwnSpeaker] ? @"speaker" : @"wired"];
 }
 
 - (void)teardown {
@@ -135,7 +159,10 @@ static NSString *ErrJSON(NSString *e) { return [NSString stringWithFormat:@"{\"o
     if (![v respondsToSelector:@selector(doubleValue)]) continue;
     int idx = canlitune::paramIdFromName(k.UTF8String);
     if (idx >= 0) _st->bridge.pushParam(idx, [v doubleValue]);
+    if (idx == canlitune::P_SPEAKER) _speaker = [v doubleValue] != 0;
   }
+  if (_running && [self wantsVoiceProcessing] != _voice)  // speaker mode switched while running: rebuild with the other unit
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self->_running && [self wantsVoiceProcessing] != self->_voice) [self startNow]; });
 }
 
 - (void)measure { _st->bridge.requestMeasure(); }
@@ -144,18 +171,23 @@ static NSString *ErrJSON(NSString *e) { return [NSString stringWithFormat:@"{\"o
   float t[12];
   _st->bridge.readTelemetry(t);
   AVAudioSession *s = AVAudioSession.sharedInstance;
-  NSMutableArray *a = [NSMutableArray arrayWithCapacity:16];
+  NSMutableArray *a = [NSMutableArray arrayWithCapacity:18];
   for (int i = 0; i < 12; i++) [a addObject:@(std::isfinite(t[i]) ? t[i] : 0.f)];
   [a addObject:@(s.sampleRate)];
   [a addObject:@(lround(s.IOBufferDuration * s.sampleRate))];
   [a addObject:@((s.outputLatency + s.IOBufferDuration) * 1000)];
   [a addObject:@((s.inputLatency + s.IOBufferDuration) * 1000)];
+  [a addObject:@(_voice ? 1 : 0)];
+  [a addObject:@([self onOwnSpeaker] ? 1 : 0)];
   return a;
 }
 
 // Headphones in/out, Bluetooth, sample-rate changes: rebuild the unit at the new format.
 - (void)routeChanged:(NSNotification *)n {
   if (!_running) return;
+  // startNow itself changes the category/mode, which is reported here too: rebuild only if something really changed
+  NSUInteger why = [n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+  if (why == AVAudioSessionRouteChangeReasonCategoryChange && [self wantsVoiceProcessing] == _voice && AVAudioSession.sharedInstance.sampleRate == _sr) return;
   dispatch_async(dispatch_get_main_queue(), ^{ if (self->_running) [self startNow]; });
 }
 - (void)interrupted:(NSNotification *)n {

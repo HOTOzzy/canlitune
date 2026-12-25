@@ -26,6 +26,7 @@ public class AudioService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             NativeAudio.nRecStop();
             NativeAudio.nStop();
+            AudioProfile.leave(this);
             Runnable r = onStopRequested;
             if (r != null) r.run();
             stopForeground(true);

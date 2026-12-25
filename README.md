@@ -29,7 +29,8 @@ ios/         XcodeGen projesi, Objective-C++ RemoteIO motoru, SwiftUI + WKWebVie
 
 ## Testler
 ```
-node --expose-gc web/test/dsp.test.js                       # 39 DSP testi
+node --expose-gc web/test/dsp.test.js                       # 41 DSP testi
+node web/test/feedback.test.js                               # hoparlör modu: kapalı döngü uğultu simülasyonu (~1 dk)
 g++ -std=c++17 -O2 -pthread -o core/test/rt_test core/test/rt_test.cpp && ./core/test/rt_test   # ses iş parçacığında 0 bellek ayırma
 g++ -std=c++17 -O2 -o core/test/ctrun core/test/ctrun.cpp && node core/test/equivalence.test.js core/test/ctrun  # JS == C++
 node web/build.js
@@ -39,7 +40,16 @@ node web/build.js
 - Android: Android Studio ile `android/` klasörünü aç → Run. (Önce `node web/build.js`.)
 - iPhone: Mac'te `brew install xcodegen && cd ios && xcodegen && open CanliTune.xcodeproj` → kendi takımını seç → Run.
 
-Kulaklık kullanın: hoparlörden dinlemek mikrofona geri besleme yapar.
+En iyisi kablolu kulaklık. Kulaksız kullanım için **Hoparlör modu** var (Canlı sekmesi; Android'de kulaklık çıkınca kendisi açılır):
+
+| Katman | Kulaklık | Hoparlör modu |
+|---|---|---|
+| Android | exclusive, VoicePerformance mikrofon | shared, VoiceCommunication mikrofon + AcousticEchoCanceler; telefonun kendi hoparlöründe `MODE_IN_COMMUNICATION` |
+| iPhone | RemoteIO, Measurement | VoiceProcessingIO, VoiceChat |
+| Web | `echoCancellation: false` | `echoCancellation: true` |
+| DSP | değişmedi (eski sürümle bayt bayt aynı çıktı) | uğultu avcısı (kısa kısma → kanıt → çentik / monitör −2 dB), kısa gate, kazanç sınırları |
+
+**Monitör** düğmesi (`monMute`) canlı vokali hoparlöre göndermeyi keser, kayıt devam eder. Sesi bastıran yer motorun kendisi değil, kayıttan sonraki monitör kazancıdır (`monStep()` / `NativeBridge::monitorGain()`).
 
 ## Arayüz
 

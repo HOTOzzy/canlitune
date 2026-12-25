@@ -56,13 +56,38 @@ int main() {
       worstUs = std::max(worstUs, us); sumUs += us; blocks++;
     }
   }
+  // speaker mode: steady howl (cut, proof, notch), loud ringing, monitor mute and mode switches, all on the audio thread
+  long before = gAllocs.load(); int cuts = 0, held = 0; double worstSpk = 0, sumSpk = 0; int nSpk = 0; float monMin = 1, monMax = 0;
+  { std::vector<float> m(BLK), l(BLK), r(BLK); double ph = 0, g = 1;
+    for (int b = 0; b < (int)(FS * 12) / BLK; b++) {
+      const double tsec = b * BLK / FS;
+      if (b % 250 == 0) { br.pushParam(P_SPEAKER, tsec < 9 ? 1 : 0); br.pushParam(P_MONMUTE, tsec >= 6 && tsec < 7 ? 1 : 0); }
+      for (int i = 0; i < BLK; i++) { ph += 2 * kPi * (tsec < 4 ? 1318.5 : 700 + 60 * std::sin(tsec * 9)) / FS; m[i] = (float)(0.2 * g * std::sin(ph)); }
+      auto t0 = std::chrono::steady_clock::now();
+      tCount = true; br.render(m.data(), l.data(), r.data(), BLK); float mg = 0; for (int i = 0; i < BLK; i++) mg = br.monitorGain(); tCount = false;
+      double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+      if (tsec > 0.2 && tsec < 9) { worstSpk = std::max(worstSpk, us); sumSpk += us; nSpk++; }
+      g = std::max(0.f, mg);  // the "howl" lives off the loudspeaker
+      if (g < 0.02) g = tsec < 6 ? 0.02 : 1;
+      if (tsec >= 6.5 && tsec < 7) monMin = std::min(monMin, mg);
+      if (tsec > 10) monMax = std::max(monMax, mg);
+      float t[12]; br.readTelemetry(t); if (t[9] == 1.f) cuts++; if (t[9] == 2.f) held++;
+    } }
   stop = true; ui.join();
-  char buf[256];
+  char buf[320];
+  std::snprintf(buf, sizeof buf, "%ld allocations/frees; speaker cut seen in %d blocks, notch/lowered monitor in %d", gAllocs.load() - before, cuts, held);
+  check("speaker mode: zero heap activity while hunting feedback", gAllocs.load() == before && cuts > 0 && held > 0, buf);
+  std::snprintf(buf, sizeof buf, "avg %.1f us, worst %.1f us per %.0f us block", sumSpk / nSpk, worstSpk, BLK / FS * 1e6);
+  check("speaker mode CPU", sumSpk / nSpk < BLK / FS * 1e6 * 0.1, buf);
+  std::snprintf(buf, sizeof buf, "muted %.3f, headphones %.3f", monMin, monMax);
+  check("monitor gain: 0 when muted, exactly 1 without speaker mode", monMin == 0.f && monMax == 1.f, buf);
   std::snprintf(buf, sizeof buf, "%ld allocations/frees on the audio thread over %d blocks", gAllocs.load(), blocks);
   check("zero heap activity in render()", gAllocs.load() == 0, buf);
   bool finite = true; double pk = 0; for (float v : out) { if (!std::isfinite(v)) finite = false; pk = std::max(pk, (double)std::fabs(v)); }
   std::snprintf(buf, sizeof buf, "peak %.3f", pk); check("output finite and limited", finite && pk <= 1.0, buf);
-  float t[12]; br.readTelemetry(t);
+  float t[12];
+  for (int i = 0; i + BLK <= (int)FS; i += BLK) br.render(in.data() + i, L.data(), R.data(), BLK);
+  br.readTelemetry(t);
   std::snprintf(buf, sizeof buf, "detected %.2f Hz, target midi %.0f, correction %.1f cents", t[2], t[5], t[6]);
   check("telemetry: 446 Hz detected, snapped to A4 (-23 c)", std::fabs(t[2] - 446) < 0.5 && t[5] == 69 && std::fabs(t[6] + 23.3) < 1.5, buf);
   double budget = BLK / FS * 1e6, avg = sumUs / blocks;
